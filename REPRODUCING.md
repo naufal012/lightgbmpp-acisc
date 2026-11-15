@@ -89,9 +89,16 @@ computes the logistic composite log-likelihood when `loss == "logistic"`.
 
 ## Known gaps
 
-- `requirements.txt` uses `>=` ranges. The exact `lightgbm`, `xgboost` and `optuna`
-  versions used in March and in July are not recorded anywhere, and the March run was
-  on Colab. Pin them before calling this a reproduction package.
+- **Dependency versions are only half recorded.** `environment.yml` is the `lgbm-env`
+  conda export of 2 Jan 2026 and pins the local environment: Python 3.12.7,
+  lightgbm 4.6.0, xgboost 3.0.5, optuna 4.5.0, numpy 2.3.3, pandas 2.3.3,
+  tqdm 4.67.1, scikit-learn 1.7.2. `requirements.txt` mirrors the Python packages.
+  That environment is the one behind the application runs — but the export predates
+  the 12 Jul run by six months, so the versions may have moved before Table 6 was
+  produced.
+
+  The 7 Mar simulation ran on Colab, where `notebooks/chunked_r_full.ipynb` does an
+  unpinned `pip install -q xgboost lightgbm pandas optuna`. Those versions were
+  never recorded and cannot be recovered. The notebook's own output does record
+  spatstat 3.5-1 on the R side.
 - Tables 5 and 7 (Ryno, COVID) were produced by a co-author; no source files here.
-- `README.md` is inherited from the June packaging and is not authoritative — it
-  states `N_SIMULATIONS <- 50`, which matches neither the code nor the run.

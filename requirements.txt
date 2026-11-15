@@ -1,6 +1,16 @@
-lightgbm>=3.3.0
-xgboost>=1.7.0
-optuna>=3.0.0
-numpy>=1.23.0
-pandas>=1.5.0
-tqdm>=4.64.0
+# Pinned to the conda environment "lgbm-env" recorded in environment.yml
+# (exported 2 Jan 2026). Prefer environment.yml where you can: it also pins
+# Python itself (3.12.7) and the compiled liblightgbm / libxgboost builds.
+#
+# Caveat: the 7 Mar 2026 simulation ran on Colab, where the driver notebook
+# does an unpinned `pip install -q xgboost lightgbm pandas optuna`. The
+# versions used there were not recorded and cannot be recovered. The pins
+# below describe the local environment, which is the one used for the
+# application runs. See REPRODUCING.md.
+
+lightgbm==4.6.0
+xgboost==3.0.5
+optuna==4.5.0
+numpy==2.3.3
+pandas==2.3.3
+tqdm==4.67.1
