@@ -32,6 +32,14 @@ CHUNKS_PER_PROCESS <- 2                  # total jobs = length(PROCESSES) * this
 TIMING_RUNS <- 1:30                      # for TASK = "timing"
 OUT <- "results/r1"
 
+# Thinning hold-out (simulation and timing tasks)
+#   FALSE: fit the full simulated pattern (as in Tables 1-3; MISE, in-sample fit)
+#   TRUE:  thin each replication with retention THIN_P, fit the training part,
+#          score the held-out part (held-out log-likelihood, observed vs expected
+#          events, MISE of lambda-hat / p). Separate row files, so both can be run.
+THINNING <- FALSE
+THIN_P   <- 0.5
+
 # validate
 N_TRIALS <- 20L                          # Optuna trials per fold (manuscript says 20)
 
@@ -92,9 +100,11 @@ switch(TASK,
   check = launch("check", "setup/check_reference.R", character(0)),
 
   simulation = for (p in PROCESSES) for (ch in chunks(RUNS, CHUNKS_PER_PROCESS)) {
-    launch(sprintf("sim_%s_%d-%d", p, min(ch), max(ch)), "R/simulation/run_simulation_r1.R",
+    launch(sprintf("sim_%s_%d-%d%s", p, min(ch), max(ch), if (THINNING) "_thin" else ""),
+           "R/simulation/run_simulation_r1.R",
            c(paste0("--process=", p), paste0("--start=", min(ch)), paste0("--end=", max(ch)),
-             paste0("--sets=", csv(SETS)), paste0("--forms=", csv(FORMS)), paste0("--out=", OUT)))
+             paste0("--sets=", csv(SETS)), paste0("--forms=", csv(FORMS)), paste0("--out=", OUT),
+             paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P)))
   },
 
   # One job, processes in sequence, separate output folder so its times are not
@@ -102,7 +112,8 @@ switch(TASK,
   timing = launch("timing", "R/simulation/timing_pass.R",
                   c(paste0("--processes=", csv(PROCESSES)), paste0("--start=", min(TIMING_RUNS)),
                     paste0("--end=", max(TIMING_RUNS)), paste0("--sets=", csv(SETS)),
-                    paste0("--forms=", csv(FORMS)), paste0("--out=", OUT, "_timing"))),
+                    paste0("--forms=", csv(FORMS)), paste0("--out=", OUT, "_timing"),
+                    paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P))),
 
   aggregate = {
     launch("aggregate", "R/simulation/aggregate_r1.R", c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES))))

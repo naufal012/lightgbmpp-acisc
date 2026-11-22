@@ -185,3 +185,13 @@ the stamp names a commit rather than "uncommitted changes".
 
 `renv.lock` is generated from the reference machine by `setup/make_lockfile.R`;
 `environment.yml` is the exact `conda env export` of the reference `lgbm-env`.
+
+### Thinning hold-out in the simulation
+
+`THINNING <- TRUE` in `run_r1.R` (or `--thinning=TRUE --thin-p=0.5` on the command
+line) thins each replication once (seed `i + 1e6`), fits the training part with the
+loss-specific quadrature, and scores the held-out part: held-out Poisson
+log-likelihood on one shared quadrature per replication (multiplier `(1-p)/p`),
+observed vs expected held-out events, and pixel-centre MISE of `lambda-hat / p`.
+Rows go to `run_<i>_<sets>_thin.csv`; the aggregator reports `mode = full` and
+`mode = thin` separately. Code: `R/simulation/thinning_sim.R`.

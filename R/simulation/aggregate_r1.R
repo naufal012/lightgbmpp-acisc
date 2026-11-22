@@ -26,13 +26,19 @@ PROCESSES <- strsplit(get_arg("processes", "Poisson,Thomas,LGCP"), ",")[[1]]
 METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likelihood",
              MISE = "Scaled MISE", MISE_pixel = "Scaled MISE (pixel)",
              FitTime = "Fit Time (mins)", Time = "Computation Time (mins)",
-             PredEvents = "Predicted Events")
+             PredEvents = "Predicted Events",
+             # thinned hold-out (mode = "thin")
+             HoldoutLL = "Holdout Log-Likelihood", HoldoutLL_per_event = "Holdout Log-Likelihood per Event",
+             HoldoutObs = "Holdout Observed Events", HoldoutExp = "Holdout Expected Events",
+             TrainObs = "Train Events", TrainExp = "Train Expected Events",
+             MISE_thin = "Scaled MISE (pixel, thinned)")
 
 far_out <- function(v) {
   v <- v[is.finite(v)]
   if (length(v) < 4) return(NA_integer_)
   q <- stats::quantile(v, c(.25, .75)); sum(v > q[2] + 3 * diff(q))
 }
+far_out_col <- function(d, col) if (col %in% names(d)) far_out(d[[col]]) else NA_integer_
 
 for (proc in PROCESSES) {
   proc_dir <- file.path(OUT, proc)
@@ -43,32 +49,38 @@ for (proc in PROCESSES) {
 
   long <- bind_rows(lapply(files, function(f) {
     d <- read.csv(f, check.names = FALSE, stringsAsFactors = FALSE)
-    d$form <- basename(dirname(dirname(f))); d$file <- basename(f); d
+    d$form <- basename(dirname(dirname(f))); d$file <- basename(f)
+    if (!"mode" %in% names(d)) d$mode <- "full"   # rows written before thinning existed
+    d
   }))
   # If a replication was run twice (e.g. core, then core+baselines), keep the later file.
-  long <- long %>% group_by(form, run, model_id, Parameter) %>% slice_tail(n = 1) %>% ungroup()
+  long <- long %>% group_by(form, mode, run, model_id, Parameter) %>% slice_tail(n = 1) %>% ungroup()
 
-  errors <- long %>% filter(Parameter == "error") %>% select(form, run, model_id, file)
+  errors <- long %>% filter(Parameter == "error") %>% select(form, mode, run, model_id, file)
   wide <- long %>% filter(Parameter != "error") %>%
-    select(form, run, model_id, model, loss, Parameter, Value) %>%
+    select(form, mode, run, model_id, model, loss, Parameter, Value) %>%
     pivot_wider(names_from = Parameter, values_from = Value)
 
-  summary <- wide %>% group_by(form, model_id, model, loss) %>%
-    summarise(
-      N = n(),
-      across(all_of(unname(METRICS[METRICS %in% names(wide)])),
-             list(mean = ~mean(.x, na.rm = TRUE), sd = ~sd(.x, na.rm = TRUE),
-                  median = ~median(.x, na.rm = TRUE),
-                  q25 = ~unname(quantile(.x, .25, na.rm = TRUE)),
-                  q75 = ~unname(quantile(.x, .75, na.rm = TRUE))),
-             .names = "{.col}__{.fn}"),
-      N_far_out_MISE = far_out(`Scaled MISE`),
-      N_far_out_MISE_pixel = if ("Scaled MISE (pixel)" %in% names(wide)) far_out(`Scaled MISE (pixel)`) else NA_integer_,
-      .groups = "drop") %>%
-    left_join(errors %>% count(form, model_id, name = "N_errors"), by = c("form", "model_id")) %>%
+  # mode "full" = fitted to the whole pattern; "thin" = thinning hold-out. Never mixed.
+  summary <- wide %>% group_by(form, mode, model_id, model, loss) %>%
+    group_modify(function(d, key) {
+      cols <- unname(METRICS[METRICS %in% names(d)])
+      cols <- cols[vapply(cols, function(cl) any(is.finite(d[[cl]])), logical(1))]
+      stats <- lapply(cols, function(cl) {
+        v <- d[[cl]]
+        setNames(data.frame(mean(v, na.rm = TRUE), sd(v, na.rm = TRUE), median(v, na.rm = TRUE),
+                            unname(quantile(v, .25, na.rm = TRUE)), unname(quantile(v, .75, na.rm = TRUE))),
+                 paste0(cl, "__", c("mean", "sd", "median", "q25", "q75")))
+      })
+      cbind(data.frame(N = nrow(d)), do.call(cbind, stats),
+            data.frame(N_far_out_MISE = far_out_col(d, "Scaled MISE"),
+                       N_far_out_MISE_pixel = far_out_col(d, "Scaled MISE (pixel)"),
+                       N_far_out_MISE_thin = far_out_col(d, "Scaled MISE (pixel, thinned)")))
+    }) %>% ungroup() %>%
+    left_join(errors %>% count(form, mode, model_id, name = "N_errors"), by = c("form", "mode", "model_id")) %>%
     mutate(N_errors = coalesce(N_errors, 0L),
            form = factor(form, c("linear", "complex", "complex_sparse"))) %>%
-    arrange(form, model_id)
+    arrange(mode, form, model_id)
 
   # Short column names: Scaled MISE__mean -> MISE_mean
   for (k in names(METRICS)) {
