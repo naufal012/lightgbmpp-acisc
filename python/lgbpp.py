@@ -160,7 +160,9 @@ def lgbpp_py(data, vol, params, loss="poisson", F_prime=1, **kwargs):
     else: raise ValueError(f"Loss '{loss}' tidak dikenali.")
     
     if loss in ["poisson", "weighted_poisson"]: eval_func = make_poisson_metric_lgb(vol)
-    elif loss == "logistic": eval_func = make_logistic_metric_lgb(vol, F_prime)
+    # R1: weighted_logistic previously fell through to the ValueError below, so the
+    # weighted-logistic baseline could not run on LightGBM at all.
+    elif loss in ["logistic", "weighted_logistic"]: eval_func = make_logistic_metric_lgb(vol, F_prime)
     else: raise ValueError(f"Loss '{loss}' tidak dikenali.")
 
     params_copy = params.copy()
@@ -228,14 +230,14 @@ def tune_lgbpp(X_df, y_series, vol_series, loss = "poisson", F_prime=1.0, n_tria
         # ================================
         # OBJECTIVE
         # ================================
-        if loss == "poisson":
+        if loss in ["poisson", "weighted_poisson"]:
             left_val = np.sum(y_pred_event)
             num_events_val = np.sum(np.exp(y_pred_dummy) * vol_dummy)
             log_likelihood = left_val - num_events_val
 
             right_val = num_events_val  # consistent
 
-        elif loss == "logistic":
+        elif loss in ["logistic", "weighted_logistic"]:
             delta_dummy = 1.0 / vol_dummy
             delta_event = 1.0 / vol_series.values[(y_series.values > 0)]
 

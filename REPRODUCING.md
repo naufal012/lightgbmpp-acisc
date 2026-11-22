@@ -102,3 +102,86 @@ computes the logistic composite log-likelihood when `loss == "logistic"`.
   never recorded and cannot be recovered. The notebook's own output does record
   spatstat 3.5-1 on the R side.
 - Tables 5 and 7 (Ryno, COVID) were produced by a co-author; no source files here.
+
+## R1 revision code (branch `r1-rerun`)
+
+New scripts for the review round. The 7 Mar and 12 Jul files above are unchanged
+except where noted, so Tables 1-3 and 6 stay reproducible from them.
+
+| Script | Answers | What it does |
+|---|---|---|
+| `R/simulation/run_simulation_r1.R` | R1.1, R1.5b | Chunked, resumable simulation driver. Sets: `core` (Tables 1-3 configs), `baselines` (XGBoost `hist` depthwise / lossguide, weighted XGBoostPP), `rf` (spforest), `ablation` (EFB off, GBDT instead of GOSS, `max_bin` 63 / 1023). |
+| `R/simulation/r1_config.R` | — | Shared set-up: model grid (`MODEL_SETS`, each entry with its own params), data, seeding. |
+| `R/simulation/aggregate_r1.R` | R1.4 | N, mean, SD, median, IQR per cell; counts far-out MISE replications instead of dropping them. |
+| `R/application/accident_data.R` | — | Accident data and covariates as a reusable loader (same preprocessing as the application scripts). |
+| `R/application/validate.R` | R1.3, R2.1, R1.4 | Spatial-block CV and thinning splits; held-out Poisson log-likelihood on one shared quadrature; observed vs expected counts; calibration by intensity decile. |
+| `R/diagnostics/envelopes.R` | R1.5a | Global `Linhom` / `linearKinhom` envelopes and DCLF tests, simulating from the fitted intensity. |
+
+Changes to existing files, all backward compatible (defaults reproduce the 7 Mar
+behaviour):
+
+- `wrapper_spp.R`: `F_prime` is now computed for `weighted_logistic` too (it ran
+  unweighted before); new `rf` model type; optional pixel-centre MISE
+  (`MISE (pixel)`, no kernel smoothing) and fit-only time appended to the summary;
+  `save_outputs = FALSE` skips plots and CSVs.
+- `python/lgbpp.py`: `weighted_logistic` no longer raises in `lgbpp_py` (the metric
+  dispatch only accepted `logistic`); `tune_lgbpp` accepts the weighted losses.
+
+Example: one chunk, then aggregate.
+
+```
+Rscript R/simulation/run_simulation_r1.R --process=LGCP --start=1 --end=50 --sets=core,baselines
+Rscript R/simulation/aggregate_r1.R --processes=LGCP
+Rscript R/application/validate.R --scheme=blocks --k=4 --n_trials=20
+Rscript R/application/validate.R --scheme=thin --p=0.5 --reps=5
+Rscript R/diagnostics/envelopes.R --what=simulation --process=Thomas --form=linear --start=1 --end=50
+```
+
+Python is found via `RETICULATE_PYTHON`, else the conda env `lgbm-env`
+(override with `LGBPP_CONDAENV` / `LGBPP_CONDA`). The `rf` set needs
+`remotes::install_github("biscio/spforest")`.
+
+Verified facts used in the letter:
+
+- GOSS warm-up: LightGBM 4.6.0 `src/boosting/goss.hpp:33` skips sampling while
+  `iter < 1 / learning_rate`. At `learning_rate = 0.001` and 2000 rounds (the fixed
+  trainer passes no early-stopping callback, so all 2000 always run), GOSS samples
+  in exactly the second half of training.
+- `FINAL_SUMMARY_CLEAN_*.xlsx` have an empty `Excluded_Runs_Log` and
+  `N_Valid_Runs = 250` in every cell: no replication was excluded as an outlier.
+
+## Setting up a new machine (Windows, RStudio)
+
+Prerequisites: R 4.5.1, RStudio, Anaconda or Miniconda, git with access to this
+private repository.
+
+1. Clone and switch to the branch:
+   ```
+   git clone https://github.com/naufal012/lightgbmpp-acisc.git
+   cd lightgbmpp-acisc
+   git checkout r1-rerun
+   ```
+2. Run the setup (PowerShell, repository root):
+   ```
+   powershell -ExecutionPolicy Bypass -File setup\setup_windows.ps1
+   ```
+   It creates the conda env `lgbm-acisc` from `environment.yml` (exact builds),
+   writes `.Renviron` with `RETICULATE_PYTHON`, installs the R packages pinned in
+   `renv.lock` into a project library, and runs the arrival check.
+3. Read `results\r1_check\check_report.txt`. `IDENTICAL` for every model means the
+   machine reproduces the reference machine's numbers exactly. Any `DIFFERENT`
+   means: run every table on this one machine and do not mix in numbers from
+   elsewhere (LightGBM in particular changes across environments).
+4. Open `lightgbmpp-acisc.Rproj` in RStudio, edit the SETTINGS block of
+   `run_r1.R`, and press Source. Jobs appear in the Background Jobs pane;
+   re-sourcing resumes unfinished work.
+
+Suggested order: `check` -> `timing` (alone on the machine) -> `simulation` ->
+`aggregate` -> `validate` -> `envelopes`.
+
+Every output folder receives a `run_info_<time>.txt` with the git commit, R and
+Python package versions, thread settings and machine. Commit before a long run so
+the stamp names a commit rather than "uncommitted changes".
+
+`renv.lock` is generated from the reference machine by `setup/make_lockfile.R`;
+`environment.yml` is the exact `conda env export` of the reference `lgbm-env`.

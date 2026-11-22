@@ -4,11 +4,25 @@
 #' LightGBM dan XGBoost.
 #'
 #' @param analysis_type String, "fixed" atau "tuned". Menentukan skenario analisis.
+#'
+#' R1 additions (all optional; with the defaults the function behaves exactly as
+#' in the 7 Mar run, so Tables 1-3 stay reproducible):
+#' @param cov_images Named list of covariate `im`s on the same (rescaled,
+#'   standardised) scale as the columns of `sim_data`. When given, MISE is also
+#'   evaluated at pixel centres ("MISE (pixel)"), with no kernel smoothing. Required
+#'   for `model_type = "rf"`.
+#' @param save_outputs If FALSE, skip the PNGs, CSVs and feature-importance files
+#'   (they dominate disk use in a 250-replication run). summary_results.xlsx is
+#'   always written.
+#' @param save_lambda_hat If TRUE and `cov_images` is given, save the pixel-centre
+#'   fitted intensity as `lambda_hat_pixel.rds` (used by R/diagnostics/envelopes.R).
+#' model_type "rf" fits the spatial random forest of Biscio et al. (spforest).
 
-run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_points, 
+run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_points,
                          base_output_dir, run_number, base_params, analysis_type = "fixed",
-                         scale_factor = scale_factor) {
-  
+                         scale_factor = scale_factor, cov_images = NULL,
+                         save_outputs = TRUE, save_lambda_hat = FALSE) {
+
   # --- 1. Setup Awal ---
   start_time <- Sys.time()
   model_name_descriptive <- paste0(model_type, "_", analysis_type)
@@ -25,7 +39,9 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   
   # --- 3. Menghitung F_prime (jika perlu) ---
   F_prime <- 0
-  if (loss_type == "weighted_poisson") {
+  # R1: weighted_logistic needs F_prime too; before, it silently ran with F_prime = 0,
+  # i.e. as the unweighted logistic loss.
+  if (loss_type %in% c("weighted_poisson", "weighted_logistic")) {
     k_function <- Kinhom(sim_points, lambda = sim_intensity, correction = 'translation')
     rata_rata_jarak <- median(nndist(sim_points))
     F_prime <- with(k_function[which.min(abs(k_function$r - rata_rata_jarak)), ], trans - theo)
@@ -33,15 +49,30 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   }
   
   # --- 4. Memanggil & Melatih Model ---
+  # Log-intensity at arbitrary locations. `df` needs the feature columns (boosting)
+  # or x, y (rf). Defined here, used after final_model exists.
+  predict_log_intensity <- function(df) {
+    if (model_type == "rf") {
+      lam <- lookup.im(as.im(final_model), df$x, df$y, naok = TRUE, strict = FALSE)
+      return(log(pmax(lam, 1e-10)))   # forest can return exact zeros
+    }
+    feats <- df[, features_cols, drop = FALSE]
+    if (model_type == "xgb") final_model$predict(xgb$DMatrix(feats)) else final_model$predict(as.matrix(feats))
+  }
+
+  fit_start <- Sys.time()
   if (analysis_type == "fixed") {
     if (model_type == "lgb") {
       final_model <- train_lgbpp_fixed(X, y, vol, loss_type, F_prime, base_params = base_params)
+    } else if (model_type == "rf") {
+      if (is.null(cov_images)) stop("model_type = 'rf' needs cov_images.")
+      final_model <- train_spforest(sim_points, cov_images[features_cols], params = base_params)
     } else { # xgb
       final_model <- train_xgbpp_fixed(X, y, vol, loss_type, F_prime, base_params = base_params)
     }
+    fit_time <- Sys.time() - fit_start
     # Hitung metrik secara manual
-    X_matrix <- X
-    all_preds <- if (model_type == "xgb") final_model$predict(xgb$DMatrix(X_matrix)) else final_model$predict(as.matrix(X_matrix))
+    all_preds <- predict_log_intensity(sim_data)
     delta <- 1/vol
     log_likelihood <- sum(all_preds[y == 1]) - sum(exp(all_preds) * vol)
     left_scaled_log_likelihood <- sum(all_preds[y == 1] - log((scale_factor)^2))
@@ -64,6 +95,8 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
       tuning_results <- tune_xgbpp(X_df = X, y_series = y, vol_series = vol, loss = loss_type, F_prime = F_prime, constrain_events = TRUE, n_trials=20L)
     }
     final_model <- tuning_results$final_model
+    fit_time <- Sys.time() - fit_start   # includes the Optuna search
+    all_preds <- predict_log_intensity(sim_data)
     log_likelihood <- tuning_results$best_log_likelihood
     left_scaled_log_likelihood <- 0
     right_scaled_log_likelihood <- 0
@@ -80,9 +113,8 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   
   # Membuat peta intensitas prediksi ML
   dummy_ppp <- ppp(x = sim_data$x[sim_data$label == -1], y = sim_data$y[sim_data$label == -1], window = Window(sim_points))
-  dummy_data_df <- sim_data[sim_data$label == -1, features_cols]
-  prediksi_dummy_ml <- if (model_type == "xgb") final_model$predict(xgb$DMatrix(dummy_data_df)) else final_model$predict(as.matrix(dummy_data_df))
-  
+  prediksi_dummy_ml <- predict_log_intensity(sim_data[sim_data$label == -1, ])
+
   num_events_true <- npoints(sim_points)
   
   marks(dummy_ppp) <- as.vector(exp(prediksi_dummy_ml))
@@ -94,7 +126,21 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   squared_error_im_scaled <- (sim_intensity/(scale_factor)^2 - intensity_map_ml_compat/(scale_factor)^2)^2
   mise <- integral(squared_error_im)/area.owin(Window(sim_points))
   mise_scaled <- integral(squared_error_im_scaled)/area.owin(Window(sim_points))
-  
+
+  # R1: MISE at pixel centres. The MISE above kernel-smooths the predictions at the
+  # loss-specific dummy points, so it mixes the smoother's bias into the error and
+  # differs between quadrature schemes. Here the model is evaluated directly on the
+  # true-intensity raster; pixels have equal area, so the mean is integral/area.
+  mise_pixel <- NA_real_; mise_pixel_scaled <- NA_real_
+  if (!is.null(cov_images)) {
+    lambda_hat_im <- predict_pixel_intensity(predict_log_intensity, sim_intensity,
+                                             cov_images, features_cols)
+    ok <- !is.na(sim_intensity$v) & !is.na(lambda_hat_im$v)
+    mise_pixel <- mean((sim_intensity$v[ok] - lambda_hat_im$v[ok])^2)
+    mise_pixel_scaled <- mise_pixel / scale_factor^4
+    if (save_lambda_hat) saveRDS(lambda_hat_im, file.path(output_folder, "lambda_hat_pixel.rds"))
+  }
+
   # True Log-Lik
   true_log_likelihood <- sum(log(sim_intensity[sim_points])) - integral(sim_intensity)
   left_scaled_true_log_likelihood <- sum(log(sim_intensity[sim_points]/(scale_factor)^2))
@@ -130,9 +176,23 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
               round(right_logistic_log_likelihood, 4), round(logistic_log_likelihood, 4), round(num_events, 4), num_events_true, round(mise, 4),
               round(mise_scaled,8), round(as.numeric(computation_time, units = "mins"), 2))
   )
+  # R1 rows, appended so the 19 original rows keep their order and rounding.
+  # Fit time excludes F_prime, prediction, MISE and plotting; it is the number to
+  # quote for the timing claim. Times are rounded to 4 dp (the original 2 dp hides
+  # differences between sub-minute fits).
+  results_summary <- rbind(results_summary, data.frame(
+    Parameter = c("MISE (pixel)", "Scaled MISE (pixel)", "Fit Time (mins)", "F_prime"),
+    Value = c(signif(mise_pixel, 6), signif(mise_pixel_scaled, 6),
+              round(as.numeric(fit_time, units = "mins"), 4), signif(F_prime, 6))
+  ))
   wb <- createWorkbook(); addWorksheet(wb, "Summary"); writeData(wb, "Summary", results_summary)
   saveWorkbook(wb, file.path(output_folder, "summary_results.xlsx"), overwrite = TRUE)
-  
+
+  if (!save_outputs) {
+    cat(sprintf("--- Analisis Selesai: %s - %s ---\n", toupper(model_name_descriptive), toupper(loss_type)))
+    return(results_summary)
+  }
+
   results_df <- sim_data
   
   results_df$log_predicted_intensity <- as.vector(exp(all_preds))
@@ -171,8 +231,7 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   
   # Menghitung prediksi intensitas dari model ML
   dummy_ppp <- ppp(x = sim_data$x[sim_data$label == -1], y = sim_data$y[sim_data$label == -1], window = Window(sim_points))
-  dummy_data_matrix <- sim_data[sim_data$label == -1, features_cols]
-  prediksi_dummy_ml <- if (model_type == "xgb") final_model$predict(xgb$DMatrix(dummy_data_matrix)) else final_model$predict(as.matrix(dummy_data_matrix))
+  prediksi_dummy_ml <- predict_log_intensity(sim_data[sim_data$label == -1, ])
   
   marks(dummy_ppp) <- as.vector(exp(prediksi_dummy_ml))
   intensity_map_ml <- Smooth(dummy_ppp)
@@ -261,20 +320,68 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   
   fi_result <- if (model_type == "xgb") {
     plot_feature_importance_xgb(final_model)
-  } else {
+  } else if (model_type == "lgb") {
     plot_feature_importance_lgb(final_model)
+  } else {
+    NULL   # rf: gain importance does not exist; spforest::vip() is the analogue
   }
-  
-  write.csv(
-    fi_result$data,
-    file.path(output_folder, "feature_ranks.csv"),
-    row.names = FALSE
-  )
-  
-  if (!is.null(fi_result$plot)) {
-    ggsave(filename = file.path(viz_folder, "feature_importance_plot.png"), plot = fi_result$plot, width = 8, height = 6)
+
+  if (!is.null(fi_result)) {
+    write.csv(
+      fi_result$data,
+      file.path(output_folder, "feature_ranks.csv"),
+      row.names = FALSE
+    )
+
+    if (!is.null(fi_result$plot)) {
+      ggsave(filename = file.path(viz_folder, "feature_importance_plot.png"), plot = fi_result$plot, width = 8, height = 6)
+    }
   }
-  
+
   cat(sprintf("--- Analisis Selesai: %s - %s ---\n", toupper(model_name_descriptive), toupper(loss_type)))
   return(results_summary)
+}
+
+
+# =============================================================
+# R1 helpers
+# =============================================================
+
+#' Fitted intensity on the raster of `template` (an im), with no smoothing.
+#' Covariates are looked up at each pixel centre, so this works whatever grid the
+#' covariate images use (the Thomas/LGCP `Lambda` attribute has its own grid).
+predict_pixel_intensity <- function(predict_log_intensity, template, cov_images, features_cols) {
+  xx <- rasterx.im(template); yy <- rastery.im(template)
+  inside <- !is.na(template$v)
+  px <- data.frame(x = xx[inside], y = yy[inside])
+  for (nm in features_cols) {
+    px[[nm]] <- lookup.im(cov_images[[nm]], px$x, px$y, naok = TRUE, strict = FALSE)
+  }
+  out <- template
+  v <- matrix(NA_real_, nrow(template$v), ncol(template$v))
+  v[inside] <- exp(predict_log_intensity(px))
+  out$v <- v
+  out
+}
+
+#' Spatial random forest baseline (Biscio et al., github.com/biscio/spforest).
+#' `params` are passed to spforest::spforest(). If `params$oob_grid` is a list with
+#' entries mtry, minpts, minvol (and optionally Ntree), the combination with the
+#' largest out-of-bag log score is chosen first with spforest::OOBoptim() — the
+#' package's own tuning, so no hand-tuning on our side.
+train_spforest <- function(X, cov_images, params = list()) {
+  if (!requireNamespace("spforest", quietly = TRUE)) {
+    stop("Package 'spforest' is not installed: remotes::install_github('biscio/spforest')")
+  }
+  cat("--- Melatih spatial random forest (spforest)...\n")
+  args <- utils::modifyList(list(Ntree = 100L, parallel = FALSE), params)
+  oob_grid <- args$oob_grid; args$oob_grid <- NULL
+  if (!is.null(oob_grid)) {
+    oob <- spforest::OOBoptim(X = X, listcovariates = cov_images, params = oob_grid,
+                              parallel = FALSE)
+    best <- oob[which.max(oob$OOB), ]
+    args$mtry <- best$mtry; args$minpts <- best$minpts; args$minvol <- best$minvol
+    cat(sprintf("    OOB choice: mtry=%s minpts=%s minvol=%s\n", best$mtry, best$minpts, best$minvol))
+  }
+  do.call(spforest::spforest, c(list(X = X, listcovariates = cov_images), args))
 }
