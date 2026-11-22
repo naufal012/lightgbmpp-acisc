@@ -59,8 +59,10 @@ build_eval_quad <- function(sim, cov_images) {
   build_sim_quad(sim$sim_points, "pois", cov_images, num_sim_points)
 }
 
-run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir) {
-  t_start <- Sys.time()
+#' Fit model entry `m` to the training part of a thinned replication.
+#' Returns list(logpred, tq, fit_time (mins), F_prime). Used by
+#' run_thinned_analysis() and by the held-out envelopes (R/diagnostics/envelopes.R).
+fit_on_training <- function(m, sim, split, cov_images) {
   features_cols <- names(cov_images)
   tq <- build_sim_quad(split$train, m$disc, cov_images, num_sim_points)
   tq$label <- ifelse(tq$label == 1, 1, -1)
@@ -81,7 +83,15 @@ run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir) 
                   xgb = train_xgbpp_fixed(X, y, vol, m$loss, F_prime, base_params = m$params),
                   rf  = train_spforest(split$train, cov_images, params = m$params))
   fit_time <- as.numeric(Sys.time() - fit_start, units = "mins")
-  logpred <- make_log_predictor(m$type, model, features_cols)
+  list(logpred = make_log_predictor(m$type, model, features_cols), tq = tq,
+       fit_time = fit_time, F_prime = F_prime)
+}
+
+run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir) {
+  t_start <- Sys.time()
+  features_cols <- names(cov_images)
+  fit <- fit_on_training(m, sim, split, cov_images)
+  logpred <- fit$logpred; tq <- fit$tq; fit_time <- fit$fit_time; F_prime <- fit$F_prime
 
   # Held-out score on the shared quadrature.
   mult <- (1 - split$p) / split$p

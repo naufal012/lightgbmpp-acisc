@@ -46,6 +46,8 @@ N_TRIALS <- 20L                          # Optuna trials per fold (manuscript sa
 # envelopes
 ENV_PROCESSES <- c("Poisson", "Thomas", "LGCP"); ENV_FORM <- "linear"
 ENV_RUNS <- 1:50; ENV_NSIM <- 199L; ENV_NSIM_NETWORK <- 99L
+ENV_HOLDOUT <- TRUE   # TRUE: fit on a THIN_P training half, test the held-out half
+                      # (removes the plug-in bias); FALSE: fit and test on all points
 
 USE_RSTUDIO_JOBS <- TRUE
 # ----------------------------------------------------------------------
@@ -129,7 +131,8 @@ switch(TASK,
       launch(sprintf("env_%s_%s", p, ENV_FORM), "R/diagnostics/envelopes.R",
              c("--what=simulation", paste0("--process=", p), paste0("--form=", ENV_FORM),
                paste0("--start=", min(ENV_RUNS)), paste0("--end=", max(ENV_RUNS)),
-               paste0("--nsim=", ENV_NSIM)), main = "envelopes")
+               paste0("--nsim=", ENV_NSIM), paste0("--holdout=", ENV_HOLDOUT),
+               paste0("--thin-p=", THIN_P)), main = "envelopes")
     launch("env_network", "R/diagnostics/envelopes.R",
            c("--what=application", paste0("--nsim=", ENV_NSIM_NETWORK), paste0("--n_trials=", N_TRIALS)),
            main = "envelopes")

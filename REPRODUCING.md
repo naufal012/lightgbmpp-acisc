@@ -195,3 +195,17 @@ log-likelihood on one shared quadrature per replication (multiplier `(1-p)/p`),
 observed vs expected held-out events, and pixel-centre MISE of `lambda-hat / p`.
 Rows go to `run_<i>_<sets>_thin.csv`; the aggregator reports `mode = full` and
 `mode = thin` separately. Code: `R/simulation/thinning_sim.R`.
+
+### Envelopes (R1.5a)
+
+`R/diagnostics/envelopes.R` follows Artis, Choiruddin, Coeurjolly & Letue
+(arXiv:2512.23772, Sec. 4.2): recentred L~(r) = L(r) - r (K~ on the network), 95%
+global envelope with the extreme rank length criterion (Myllymaki et al. 2017,
+package GET), 199 simulations, distances outside the envelope reported. The null
+intensity is the fitted LightGBMPP / XGBoostPP intensity. By default
+(`ENV_HOLDOUT <- TRUE`) the model is fitted to a `THIN_P` training half and the
+envelope is built for the held-out half with intensity (1-p)/p * lambda-hat, so the
+tested points were not used to fit lambda-hat (no plug-in bias). The planar
+window is the rectangle the simulation mask represents; every simulated pattern
+uses that same window (23x faster than the mask for Thomas). About 1.5 min per
+replication for the true intensity plus the four core models.

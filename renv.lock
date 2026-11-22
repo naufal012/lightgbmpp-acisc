@@ -4,7 +4,7 @@
     "Repositories": [
       {
         "Name": "CRAN",
-        "URL": "https://packagemanager.posit.co/cran/latest"
+        "URL": "https://cloud.r-project.org"
       }
     ]
   },
@@ -48,6 +48,12 @@
     "clipr": {
       "Package": "clipr",
       "Version": "0.8.0",
+      "Source": "Repository",
+      "Repository": "CRAN"
+    },
+    "cluster": {
+      "Package": "cluster",
+      "Version": "2.1.8.1",
       "Source": "Repository",
       "Repository": "CRAN"
     },
@@ -120,6 +126,12 @@
     "generics": {
       "Package": "generics",
       "Version": "0.1.4",
+      "Source": "Repository",
+      "Repository": "CRAN"
+    },
+    "GET": {
+      "Package": "GET",
+      "Version": "1.0-9",
       "Source": "Repository",
       "Repository": "CRAN"
     },

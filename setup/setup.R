@@ -2,7 +2,7 @@
 # the repository root with Rscript setup/setup.R).
 # Creates a project library with renv and installs exactly the versions in
 # renv.lock, including spforest at its pinned commit.
-options(repos = c(CRAN = "https://packagemanager.posit.co/cran/latest"))
+options(repos = c(CRAN = "https://cloud.r-project.org"))
 if (getRversion() < "4.5.0" || getRversion() >= "4.6.0")
   warning(sprintf("renv.lock was made with R 4.5.1; this is R %s. Package binaries may differ.", getRversion()))
 if (!requireNamespace("renv", quietly = TRUE)) install.packages("renv")
@@ -10,7 +10,7 @@ if (!requireNamespace("renv", quietly = TRUE)) install.packages("renv")
 renv::activate(project = getwd())
 renv::restore(project = getwd(), lockfile = "renv.lock", prompt = FALSE)
 
-need <- c("spatstat", "spatstat.linnet", "reticulate", "dplyr", "tidyr", "openxlsx", "sf", "spforest", "rstudioapi")
+need <- c("spatstat", "spatstat.linnet", "reticulate", "dplyr", "tidyr", "openxlsx", "sf", "spforest", "rstudioapi", "GET")
 ok <- vapply(need, requireNamespace, logical(1), quietly = TRUE)
 if (!all(ok)) stop("Failed to install: ", paste(need[!ok], collapse = ", "))
 cat(sprintf("\nR packages ready (spatstat %s, reticulate %s, spforest %s).\n",

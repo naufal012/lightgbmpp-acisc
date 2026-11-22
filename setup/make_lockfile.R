@@ -5,7 +5,7 @@
 # dependencies, at the versions installed here. spforest is pinned to a commit.
 needed <- c("reticulate", "dplyr", "tidyr", "ggplot2", "spatstat", "spatstat.linnet",
             "spatstat.data", "openxlsx", "RColorBrewer", "viridis", "sp", "sf",
-            "lubridate", "readr", "future", "future.apply", "jsonlite", "rstudioapi")
+            "lubridate", "readr", "future", "future.apply", "jsonlite", "rstudioapi", "GET")
 SPFOREST_SHA <- "45b16c9f548ad152cef2b7a8d906a283573b68ab"   # biscio/spforest, 2026-10-09
 
 ip <- installed.packages(fields = c("Repository", "RemoteType"))
@@ -26,7 +26,7 @@ packages$spforest <- list(Package = "spforest", Version = "0.0.0.942", Source = 
                           RemoteRef = SPFOREST_SHA, RemoteSha = SPFOREST_SHA)
 
 lock <- list(R = list(Version = paste(R.version$major, R.version$minor, sep = "."),
-                      Repositories = list(list(Name = "CRAN", URL = "https://packagemanager.posit.co/cran/latest"))),
+                      Repositories = list(list(Name = "CRAN", URL = "https://cloud.r-project.org"))),
              Packages = packages[order(names(packages))])
 jsonlite::write_json(lock, "renv.lock", auto_unbox = TRUE, pretty = TRUE)
 cat(sprintf("renv.lock: R %s, %d packages\n", lock$R$Version, length(lock$Packages)))
