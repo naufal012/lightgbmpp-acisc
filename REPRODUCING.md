@@ -222,3 +222,11 @@ kernel-smoothed with `Smooth()`), in both modes (`Scaled MISE`, `Scaled MISE
 `--pixel-mise=TRUE`). The smoothed MISE reuses the predictions already made at the
 quadrature points instead of predicting a second time; `setup/check_reference.R`
 confirms the numbers are unchanged.
+
+Envelope normalisation: `Linhom` is computed with `normpower = 2`, which makes
+the test invariant to a constant factor in the fitted intensity. With the default
+(`normpower = 1`) the fitted totals' level errors (0.8x-1.3x with the fixed
+hyperparameters) produced spurious departures over the whole r range; on Poisson
+data (no clustering) false rejections dropped from 7/8 to 4/8 with `normpower = 2`,
+while clustered Thomas data stayed rejected (7/8). Interpret the Poisson scenario's
+rejection rate as each model's first-order-misfit baseline.

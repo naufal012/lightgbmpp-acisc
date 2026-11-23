@@ -12,15 +12,21 @@
 # Following Artis, Choiruddin, Coeurjolly & Letue (arXiv:2512.23772, Sec. 4.2):
 #   * recentred functions: L~(r) = L(r) - r (planar), K~(r) = K(r) - r (network),
 #     so the Poisson null is the flat line 0; > 0 clustering, < 0 repulsion;
+#   * planar: Kinhom with normpower = 2, so a constant level error in lambda-hat
+#     does not masquerade as clustering (see envelope_planar);
 #   * 95% global envelope with the extreme rank length (ERL) criterion of
 #     Myllymaki et al. (2017), via the GET package, 199 simulations;
 #   * the distances r where the data leave the envelope are reported (the red
 #     points in the plots).
 # Unlike that paper's exploratory envelope (kernel intensity), the null intensity
 # here is the FITTED LightGBMPP / XGBoostPP intensity, so the test checks the
-# fitted first-order model + Poisson assumption. For the Poisson scenario the data
-# should sit inside the envelope; for Thomas/LGCP it should leave it above. This is
-# not the residual K of Baddeley et al. (Kres/Kcom), which needs a ppm object.
+# fitted first-order model + Poisson assumption. A rejection can come from
+# clustering OR from a wrongly shaped fitted intensity. Read the Poisson scenario's
+# rejection rate as each model's baseline (first-order misfit only, since Poisson
+# data have no clustering); rejections on Thomas/LGCP beyond that baseline point to
+# clustering the model does not capture. A departure over the whole r range is the
+# signature of first-order misfit; clustering shows mainly at small r. This is not
+# the residual K of Baddeley et al. (Kres/Kcom), which needs a ppm object.
 #
 # Usage, from the repository root:
 #   Rscript R/diagnostics/envelopes.R --what=simulation --process=Thomas \
@@ -64,15 +70,23 @@ erl_test <- function(env, alpha = 0.05) {
 #' rectangle it represents, lambda_hat is resampled onto it, and every simulated
 #' pattern is generated in that same window (forcewin), so data and simulations
 #' share one window exactly.
-envelope_planar <- function(X, lambda_hat, nsim = 199, rmax = NULL, correction = "translate") {
+#'
+#' normpower = 2: Kinhom's renormalisation then makes L independent of a constant
+#' factor in lambda_hat. With the default (1) a level error k in lambda_hat (fitted
+#' totals were 0.8x to 1.3x the truth) biases the data's K by about 1/k and shows
+#' up as spurious clustering or regularity at every r; on Poisson data that caused
+#' about half of the false rejections. The test then concerns the shape of the
+#' intensity and the second-order structure, not the overall level.
+envelope_planar <- function(X, lambda_hat, nsim = 199, rmax = NULL, correction = "translate",
+                            normpower = 2) {
   W <- Window(X)
   if (W$type == "mask" && all(W$m)) W <- as.rectangle(W)
   X <- ppp(X$x, X$y, window = W)
   lambda_hat <- as.im(lambda_hat, W = W, dimyx = c(101, 201))
   sim_expr <- expression(rpoispp(lambda_hat, win = W, forcewin = TRUE))
   env <- envelope(X, Linhom, nsim = nsim, simulate = sim_expr, lambda = lambda_hat,
-                  correction = correction, rmax = rmax, transform = expression(. - r),
-                  savefuns = TRUE, verbose = FALSE)
+                  correction = correction, rmax = rmax, normpower = normpower,
+                  transform = expression(. - r), savefuns = TRUE, verbose = FALSE)
   c(list(env = env), erl_test(env))
 }
 
