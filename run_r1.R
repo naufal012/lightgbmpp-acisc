@@ -27,7 +27,7 @@ PROCESSES <- c("Poisson", "Thomas", "LGCP")
 RUNS      <- 1:250                       # replications; seed of replication i is i
 FORMS     <- c("linear", "complex", "complex_sparse")
 SETS      <- c("core", "baselines")      # + "rf" (needs spforest), "ablation"
-CHUNKS_PER_PROCESS <- 2                  # total jobs = length(PROCESSES) * this;
+CHUNKS_PER_PROCESS <- 2                  # total jobs = length(PROCESSES) * this, e.g. 5 -> 15 jobs on 16 cores;
                                          # keep total <= physical cores - 1
 TIMING_RUNS <- 1:30                      # for TASK = "timing"
 OUT <- "results/r1"
@@ -44,8 +44,12 @@ THIN_P   <- 0.5
 N_TRIALS <- 20L                          # Optuna trials per fold (manuscript says 20)
 
 # envelopes
-ENV_PROCESSES <- c("Poisson", "Thomas", "LGCP"); ENV_FORM <- "linear"
-ENV_RUNS <- 1:50; ENV_NSIM <- 199L; ENV_NSIM_NETWORK <- 99L
+ENV_PROCESSES <- c("Poisson", "Thomas", "LGCP")
+ENV_FORMS <- c("linear", "complex", "complex_sparse")
+ENV_RUNS <- 1:50; ENV_NSIM <- 199L
+ENV_CHUNKS <- 1       # jobs per (process, form); total = 3 x 3 x ENV_CHUNKS
+ENV_NETWORK <- FALSE  # road-network envelope: off until its speed problem is fixed
+ENV_NSIM_NETWORK <- 99L
 ENV_HOLDOUT <- TRUE   # TRUE: fit on a THIN_P training half, test the held-out half
                       # (removes the plug-in bias); FALSE: fit and test on all points
 
@@ -127,15 +131,16 @@ switch(TASK,
   },
 
   envelopes = {
-    for (p in ENV_PROCESSES)
-      launch(sprintf("env_%s_%s", p, ENV_FORM), "R/diagnostics/envelopes.R",
-             c("--what=simulation", paste0("--process=", p), paste0("--form=", ENV_FORM),
-               paste0("--start=", min(ENV_RUNS)), paste0("--end=", max(ENV_RUNS)),
+    for (p in ENV_PROCESSES) for (f in ENV_FORMS) for (ch in chunks(ENV_RUNS, ENV_CHUNKS))
+      launch(sprintf("env_%s_%s_%d-%d", p, f, min(ch), max(ch)), "R/diagnostics/envelopes.R",
+             c("--what=simulation", paste0("--process=", p), paste0("--form=", f),
+               paste0("--start=", min(ch)), paste0("--end=", max(ch)),
                paste0("--nsim=", ENV_NSIM), paste0("--holdout=", ENV_HOLDOUT),
                paste0("--thin-p=", THIN_P)), main = "envelopes")
-    launch("env_network", "R/diagnostics/envelopes.R",
-           c("--what=application", paste0("--nsim=", ENV_NSIM_NETWORK), paste0("--n_trials=", N_TRIALS)),
-           main = "envelopes")
+    if (ENV_NETWORK)
+      launch("env_network", "R/diagnostics/envelopes.R",
+             c("--what=application", paste0("--nsim=", ENV_NSIM_NETWORK), paste0("--n_trials=", N_TRIALS)),
+             main = "envelopes")
   },
   stop("Unknown TASK: ", TASK)
 )
