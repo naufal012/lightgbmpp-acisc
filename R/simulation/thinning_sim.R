@@ -12,7 +12,8 @@
 #   held-out log-lik  = sum_{x in test} log(m lam(x)) - m * sum_{u in Q} lam(u) w(u)
 #   with m = (1 - p) / p and Q ONE evaluation quadrature per replication (Poisson
 #   quadscheme of the full pattern), shared by every model and loss;
-#   MISE (thinned)    = pixel-centre MISE of lam / p against the true intensity.
+#   MISE (thinned)    = MISE of lam / p against the true intensity, smoothed as in the
+#                       paper (optionally also at pixel centres: pixel_mise = TRUE).
 #
 # lam is the fitted intensity of the training pattern, so lam / p estimates lambda.
 # Sourced by r1_config.R; run_simulation_r1.R calls run_thinned_analysis() when
@@ -87,7 +88,7 @@ fit_on_training <- function(m, sim, split, cov_images) {
        fit_time = fit_time, F_prime = F_prime)
 }
 
-run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir) {
+run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir, pixel_mise = FALSE) {
   t_start <- Sys.time()
   features_cols <- names(cov_images)
   fit <- fit_on_training(m, sim, split, cov_images)
@@ -101,23 +102,39 @@ run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir) 
   lam_nodes <- exp(logpred(eval_q))
   expected_test <- mult * sum(lam_nodes * eval_q$vol)
   ll_test <- sum(log(mult * pmax(lam_test, 1e-300))) - expected_test
-  expected_train <- sum(exp(logpred(tq)) * tq$vol)
+  lam_train <- exp(logpred(tq))
+  expected_train <- sum(lam_train * tq$vol)
 
-  # MISE of lam / p against the true intensity, at pixel centres.
-  lam_hat_im <- predict_pixel_intensity(logpred, sim$intensity, cov_images, features_cols)
-  lam_hat_im$v <- lam_hat_im$v / split$p
-  ok <- !is.na(sim$intensity$v) & !is.na(lam_hat_im$v)
-  mise <- mean((sim$intensity$v[ok] - lam_hat_im$v[ok])^2)
+  # MISE of lam / p against the true intensity, smoothed exactly as the paper's MISE
+  # (wrapper_spp.R section 5): the predictions at the training quadrature's dummy
+  # points are kernel-smoothed with Smooth() and compared on the window.
+  W <- Window(sim$sim_points)
+  dummy <- tq$label == -1
+  dummy_ppp <- ppp(tq$x[dummy], tq$y[dummy], window = W, marks = lam_train[dummy] / split$p, check = FALSE)
+  map <- as.im(Smooth(dummy_ppp), W = W)
+  mise <- integral((sim$intensity - map)^2) / area.owin(W)
+  mise_scaled <- integral((sim$intensity / scale_factor^2 - map / scale_factor^2)^2) / area.owin(W)
+
+  # Optional: the same at pixel centres, without smoothing.
+  mise_px <- NA_real_
+  if (pixel_mise) {
+    lam_hat_im <- predict_pixel_intensity(logpred, sim$intensity, cov_images, features_cols)
+    lam_hat_im$v <- lam_hat_im$v / split$p
+    ok <- !is.na(sim$intensity$v) & !is.na(lam_hat_im$v)
+    mise_px <- mean((sim$intensity$v[ok] - lam_hat_im$v[ok])^2)
+  }
 
   data.frame(
     Parameter = c("Holdout Log-Likelihood", "Holdout Log-Likelihood per Event",
                   "Holdout Observed Events", "Holdout Expected Events",
                   "Train Events", "Train Expected Events",
+                  "MISE (thinned)", "Scaled MISE (thinned)",
                   "MISE (pixel, thinned)", "Scaled MISE (pixel, thinned)",
                   "Fit Time (mins)", "Computation Time (mins)", "Thinning p", "F_prime"),
     Value = c(ll_test, ll_test / npoints(split$test), npoints(split$test), expected_test,
               npoints(split$train), expected_train,
-              signif(mise, 6), signif(mise / scale_factor^4, 6),
+              signif(mise, 6), signif(mise_scaled, 6),
+              signif(mise_px, 6), signif(mise_px / scale_factor^4, 6),
               round(fit_time, 4), round(as.numeric(Sys.time() - t_start, units = "mins"), 4),
               split$p, signif(F_prime, 6)))
 }

@@ -209,3 +209,12 @@ tested points were not used to fit lambda-hat (no plug-in bias). The planar
 window is the rectangle the simulation mask represents; every simulated pattern
 uses that same window (23x faster than the mask for Thomas). About 1.5 min per
 replication for the true intensity plus the four core models.
+
+### MISE
+
+The reported MISE is the paper's smoothed MISE (predictions at the dummy points
+kernel-smoothed with `Smooth()`), in both modes (`Scaled MISE`, `Scaled MISE
+(thinned)`). The pixel-centre MISE is optional (`PIXEL_MISE <- TRUE` /
+`--pixel-mise=TRUE`). The smoothed MISE reuses the predictions already made at the
+quadrature points instead of predicting a second time; `setup/check_reference.R`
+confirms the numbers are unchanged.

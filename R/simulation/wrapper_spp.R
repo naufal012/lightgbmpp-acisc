@@ -8,9 +8,12 @@
 #' R1 additions (all optional; with the defaults the function behaves exactly as
 #' in the 7 Mar run, so Tables 1-3 stay reproducible):
 #' @param cov_images Named list of covariate `im`s on the same (rescaled,
-#'   standardised) scale as the columns of `sim_data`. When given, MISE is also
-#'   evaluated at pixel centres ("MISE (pixel)"), with no kernel smoothing. Required
-#'   for `model_type = "rf"`.
+#'   standardised) scale as the columns of `sim_data`. Required for
+#'   `model_type = "rf"`, for `pixel_mise` and for `save_lambda_hat`.
+#' @param pixel_mise If TRUE (and `cov_images` given), also report MISE at pixel
+#'   centres ("MISE (pixel)", no kernel smoothing). Off by default: the paper uses
+#'   the smoothed MISE, and predicting at every pixel is the most expensive
+#'   evaluation step for LightGBM.
 #' @param save_outputs If FALSE, skip the PNGs, CSVs and feature-importance files
 #'   (they dominate disk use in a 250-replication run). summary_results.xlsx is
 #'   always written.
@@ -21,7 +24,7 @@
 run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_points,
                          base_output_dir, run_number, base_params, analysis_type = "fixed",
                          scale_factor = scale_factor, cov_images = NULL,
-                         save_outputs = TRUE, save_lambda_hat = FALSE) {
+                         save_outputs = TRUE, save_lambda_hat = FALSE, pixel_mise = FALSE) {
 
   # --- 1. Setup Awal ---
   start_time <- Sys.time()
@@ -113,7 +116,9 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   
   # Membuat peta intensitas prediksi ML
   dummy_ppp <- ppp(x = sim_data$x[sim_data$label == -1], y = sim_data$y[sim_data$label == -1], window = Window(sim_points))
-  prediksi_dummy_ml <- predict_log_intensity(sim_data[sim_data$label == -1, ])
+  # R1: the dummy rows were already predicted in all_preds (same model, same rows,
+  # same order); reuse them instead of predicting a second time. Identical values.
+  prediksi_dummy_ml <- all_preds[sim_data$label == -1]
 
   num_events_true <- npoints(sim_points)
   
@@ -131,13 +136,17 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   # loss-specific dummy points, so it mixes the smoother's bias into the error and
   # differs between quadrature schemes. Here the model is evaluated directly on the
   # true-intensity raster; pixels have equal area, so the mean is integral/area.
+  # Optional (pixel_mise = TRUE); the pixel image is also needed to save lambda-hat
+  # for the full-data envelopes.
   mise_pixel <- NA_real_; mise_pixel_scaled <- NA_real_
-  if (!is.null(cov_images)) {
+  if (!is.null(cov_images) && (pixel_mise || save_lambda_hat)) {
     lambda_hat_im <- predict_pixel_intensity(predict_log_intensity, sim_intensity,
                                              cov_images, features_cols)
-    ok <- !is.na(sim_intensity$v) & !is.na(lambda_hat_im$v)
-    mise_pixel <- mean((sim_intensity$v[ok] - lambda_hat_im$v[ok])^2)
-    mise_pixel_scaled <- mise_pixel / scale_factor^4
+    if (pixel_mise) {
+      ok <- !is.na(sim_intensity$v) & !is.na(lambda_hat_im$v)
+      mise_pixel <- mean((sim_intensity$v[ok] - lambda_hat_im$v[ok])^2)
+      mise_pixel_scaled <- mise_pixel / scale_factor^4
+    }
     if (save_lambda_hat) saveRDS(lambda_hat_im, file.path(output_folder, "lambda_hat_pixel.rds"))
   }
 
@@ -230,12 +239,9 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   # --------------------------------------------------------------------------
   
   # Menghitung prediksi intensitas dari model ML
-  dummy_ppp <- ppp(x = sim_data$x[sim_data$label == -1], y = sim_data$y[sim_data$label == -1], window = Window(sim_points))
-  prediksi_dummy_ml <- predict_log_intensity(sim_data[sim_data$label == -1, ])
-  
-  marks(dummy_ppp) <- as.vector(exp(prediksi_dummy_ml))
-  intensity_map_ml <- Smooth(dummy_ppp)
-  
+  # The plots reuse the smoothed map computed for the MISE in section 5 (same
+  # predictions, same smoother): no third prediction, no second smoothing.
+
   # --- PLOT 2: Intensitas prediksi ML (DENGAN overlay titik) ---
   model_name <- toupper(model_name_descriptive)
   loss_name <- tools::toTitleCase(gsub("_", " ", loss_type))

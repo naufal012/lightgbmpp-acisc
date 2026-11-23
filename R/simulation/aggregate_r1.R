@@ -31,7 +31,7 @@ METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likeliho
              HoldoutLL = "Holdout Log-Likelihood", HoldoutLL_per_event = "Holdout Log-Likelihood per Event",
              HoldoutObs = "Holdout Observed Events", HoldoutExp = "Holdout Expected Events",
              TrainObs = "Train Events", TrainExp = "Train Expected Events",
-             MISE_thin = "Scaled MISE (pixel, thinned)")
+             MISE_thin = "Scaled MISE (thinned)", MISE_thin_pixel = "Scaled MISE (pixel, thinned)")
 
 far_out <- function(v) {
   v <- v[is.finite(v)]
@@ -75,7 +75,7 @@ for (proc in PROCESSES) {
       cbind(data.frame(N = nrow(d)), do.call(cbind, stats),
             data.frame(N_far_out_MISE = far_out_col(d, "Scaled MISE"),
                        N_far_out_MISE_pixel = far_out_col(d, "Scaled MISE (pixel)"),
-                       N_far_out_MISE_thin = far_out_col(d, "Scaled MISE (pixel, thinned)")))
+                       N_far_out_MISE_thin = far_out_col(d, "Scaled MISE (thinned)")))
     }) %>% ungroup() %>%
     left_join(errors %>% count(form, mode, model_id, name = "N_errors"), by = c("form", "mode", "model_id")) %>%
     mutate(N_errors = coalesce(N_errors, 0L),

@@ -40,6 +40,10 @@ OUT <- "results/r1"
 THINNING <- FALSE
 THIN_P   <- 0.5
 
+# MISE: the smoothed MISE of the paper is always reported. TRUE also reports it at
+# pixel centres (no smoothing); costs a prediction at every pixel.
+PIXEL_MISE <- FALSE
+
 # validate
 N_TRIALS <- 20L                          # Optuna trials per fold (manuscript says 20)
 
@@ -110,7 +114,8 @@ switch(TASK,
            "R/simulation/run_simulation_r1.R",
            c(paste0("--process=", p), paste0("--start=", min(ch)), paste0("--end=", max(ch)),
              paste0("--sets=", csv(SETS)), paste0("--forms=", csv(FORMS)), paste0("--out=", OUT),
-             paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P)))
+             paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P),
+             paste0("--pixel-mise=", PIXEL_MISE)))
   },
 
   # One job, processes in sequence, separate output folder so its times are not
@@ -119,7 +124,8 @@ switch(TASK,
                   c(paste0("--processes=", csv(PROCESSES)), paste0("--start=", min(TIMING_RUNS)),
                     paste0("--end=", max(TIMING_RUNS)), paste0("--sets=", csv(SETS)),
                     paste0("--forms=", csv(FORMS)), paste0("--out=", OUT, "_timing"),
-                    paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P))),
+                    paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P),
+                    paste0("--pixel-mise=", PIXEL_MISE))),
 
   aggregate = {
     launch("aggregate", "R/simulation/aggregate_r1.R", c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES))))

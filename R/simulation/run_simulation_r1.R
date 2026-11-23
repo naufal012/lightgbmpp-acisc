@@ -10,13 +10,17 @@
 #     (each fit uses one thread; every replication is seeded by set.seed(i));
 #   * writes one CSV per replication and skips replications already on disk, so an
 #     interrupted chunk resumes where it stopped;
-#   * records fit-only time and pixel-centre MISE next to the original metrics.
+#   * records fit-only time (and optionally pixel-centre MISE) next to the
+#     original metrics.
 #
 # Usage, from the repository root:
 #   Rscript R/simulation/run_simulation_r1.R --process=Poisson --start=1 --end=100 \
 #           --sets=core,baselines [--forms=linear,complex,complex_sparse] \
 #           [--out=results/r1] [--save-outputs] [--save-lambda-hat] \
-#           [--thinning=TRUE --thin-p=0.5]
+#           [--thinning=TRUE --thin-p=0.5] [--pixel-mise=TRUE]
+#
+# MISE is the smoothed MISE of the paper; --pixel-mise=TRUE also reports it at
+# pixel centres (no smoothing), at the cost of predicting at every pixel.
 #
 # --thinning=TRUE: instead of fitting the full pattern, thin each replication with
 # retention p, fit the training part, and score the held-out part (held-out
@@ -45,11 +49,12 @@ opt <- parse_args(list(
   process = "Poisson", start = "1", end = "1",
   sets = "core", forms = "linear,complex,complex_sparse",
   out = "results/r1", save_outputs = FALSE, save_lambda_hat = FALSE,
-  thinning = FALSE, thin_p = "0.5",
+  thinning = FALSE, thin_p = "0.5", pixel_mise = FALSE,
   repo = getwd()
 ))
 opt$start <- as.integer(opt$start); opt$end <- as.integer(opt$end)
 opt$thinning <- isTRUE(as.logical(opt$thinning))
+opt$pixel_mise <- isTRUE(as.logical(opt$pixel_mise))
 opt$thin_p <- as.numeric(opt$thin_p)
 stopifnot(opt$thin_p > 0, opt$thin_p < 1)
 opt$sets  <- strsplit(opt$sets, ",")[[1]]
@@ -91,7 +96,8 @@ for (form in opt$forms) {
       res <- tryCatch(
         if (opt$thinning) {
           run_thinned_analysis(m, sim, split, eval_q, cov_images, i,
-                               file.path(out_root, form, sprintf("run_%d", i), m$id))
+                               file.path(out_root, form, sprintf("run_%d", i), m$id),
+                               pixel_mise = opt$pixel_mise)
         } else {
           run_analysis(model_type = m$type, loss_type = m$loss, sim_data = pick_sim_data(sim, m$disc),
                        sim_intensity = sim$intensity, sim_points = sim$sim_points,
@@ -99,7 +105,8 @@ for (form in opt$forms) {
                        run_number = i, base_params = m$params, analysis_type = "fixed",
                        scale_factor = scale_factor, cov_images = cov_images,
                        save_outputs = isTRUE(opt$save_outputs),
-                       save_lambda_hat = isTRUE(opt$save_lambda_hat))
+                       save_lambda_hat = isTRUE(opt$save_lambda_hat),
+                       pixel_mise = opt$pixel_mise)
         },
         error = function(e) {
           message(sprintf("[error] %s run %d %s: %s", form, i, m$id, conditionMessage(e)))

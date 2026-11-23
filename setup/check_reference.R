@@ -24,6 +24,8 @@ metrics <- c("True Events", "Scaled Log-Likelihood", "Logistic Log-Likelihood", 
 m <- merge(ref[ref$Parameter %in% metrics, c("model_id", "Parameter", "Value")],
            new[new$Parameter %in% metrics, c("model_id", "Parameter", "Value")],
            by = c("model_id", "Parameter"), suffixes = c("_reference", "_this_machine"))
+# pixel MISE is optional (off by default): compare only values present in both
+m <- m[!is.na(m$Value_reference) & !is.na(m$Value_this_machine), ]
 m$rel_diff <- abs(m$Value_this_machine - m$Value_reference) / pmax(abs(m$Value_reference), 1e-12)
 m$match <- m$rel_diff < 1e-6
 
