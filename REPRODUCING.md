@@ -173,11 +173,15 @@ private repository.
    means: run every table on this one machine and do not mix in numbers from
    elsewhere (LightGBM in particular changes across environments).
 4. Open `lightgbmpp-acisc.Rproj` in RStudio, edit the SETTINGS block of
-   `run_r1.R`, and press Source. Jobs appear in the Background Jobs pane;
-   re-sourcing resumes unfinished work.
+   `run_r1.R` (mainly `CHUNKS_PER_PROCESS` and `RUNS`), and press Source.
 
-Suggested order: `check` -> `timing` (alone on the machine) -> `simulation` ->
-`aggregate` -> `validate` -> `envelopes`.
+With `TASK <- "all"` (the default) one Background Job runs the whole planar study
+phase by phase and shows its progress: serial timing pass -> simulation (each job
+does its full-data replications, then the thinned ones) -> held-out envelopes ->
+Excel summaries. Worker logs are in `logs/p_*.log`. Each phase can be switched
+off (`RUN_TIMING`, `RUN_FULL`, `RUN_THINNED`, `RUN_ENVELOPES`); re-sourcing
+resumes the simulation. Results: `OUT/<process>/FINAL_SUMMARY_R1_<process>.xlsx`,
+`OUT_timing/...` (timing pass) and `OUT_envelopes/<process>/<form>/`.
 
 Every output folder receives a `run_info_<time>.txt` with the git commit, R and
 Python package versions, thread settings and machine. Commit before a long run so

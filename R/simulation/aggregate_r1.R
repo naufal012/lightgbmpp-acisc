@@ -15,7 +15,8 @@
 
 suppressPackageStartupMessages({ library(dplyr); library(tidyr); library(openxlsx) })
 
-args <- commandArgs(trailingOnly = TRUE)
+# R1_ARGS is set when this runs as a job from run_r1.R / R/pipeline.R.
+args <- if (exists("R1_ARGS", envir = globalenv())) get("R1_ARGS", envir = globalenv()) else commandArgs(trailingOnly = TRUE)
 get_arg <- function(key, default) {
   hit <- grep(paste0("^--", key, "="), args, value = TRUE)
   if (length(hit)) sub(paste0("^--", key, "="), "", hit[1]) else default
