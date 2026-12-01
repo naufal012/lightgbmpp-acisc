@@ -104,6 +104,14 @@ run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir, 
   ll_test <- sum(log(mult * pmax(lam_test, 1e-300))) - expected_test
   lam_train <- exp(logpred(tq))
   expected_train <- sum(lam_train * tq$vol)
+  # Training log-likelihood on the same shared quadrature, for lambda-hat itself
+  # (the training pattern has intensity p * lambda). At p = 0.5 the held-out
+  # multiplier m is 1, so training and held-out log-likelihoods share the same
+  # integral term and differ only in the points: their gap measures overfitting.
+  train_df <- data.frame(x = split$train$x, y = split$train$y)
+  for (nm in features_cols) train_df[[nm]] <- cov_images[[nm]][split$train]
+  lam_train_pts <- exp(logpred(train_df))
+  ll_train <- sum(log(pmax(lam_train_pts, 1e-300))) - sum(lam_nodes * eval_q$vol)
 
   # MISE of lam / p against the true intensity, smoothed exactly as the paper's MISE
   # (wrapper_spp.R section 5): the predictions at the training quadrature's dummy
@@ -127,11 +135,13 @@ run_thinned_analysis <- function(m, sim, split, eval_q, cov_images, i, out_dir, 
   data.frame(
     Parameter = c("Holdout Log-Likelihood", "Holdout Log-Likelihood per Event",
                   "Holdout Observed Events", "Holdout Expected Events",
+                  "Train Log-Likelihood", "Train Log-Likelihood per Event",
                   "Train Events", "Train Expected Events",
                   "MISE (thinned)", "Scaled MISE (thinned)",
                   "MISE (pixel, thinned)", "Scaled MISE (pixel, thinned)",
                   "Fit Time (mins)", "Computation Time (mins)", "Thinning p", "F_prime"),
     Value = c(ll_test, ll_test / npoints(split$test), npoints(split$test), expected_test,
+              ll_train, ll_train / npoints(split$train),
               npoints(split$train), expected_train,
               signif(mise, 6), signif(mise_scaled, 6),
               signif(mise_px, 6), signif(mise_px / scale_factor^4, 6),
