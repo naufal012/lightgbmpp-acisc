@@ -182,8 +182,8 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
         rows[[length(rows) + 1]] <- data.frame(process = process, form = form, run = i, mode = mode,
                                                model_id = id, n_test = npoints(X),
                                                erl_p_value = res$p_value, r_above = res$above,
-                                               r_below = res$below, nsim = nsim)
-        if (i == runs[1]) save_envelope_plot(res, file.path(out_dir, sprintf("L_env_%s_run%d_%s.png", mode, i, id)),
+                                               r_below = res$below, r_max = max(res$env$r), nsim = nsim)
+        if (i < runs[1] + 10) save_envelope_plot(res, file.path(out_dir, sprintf("L_env_%s_run%d_%s.png", mode, i, id)),
                                              sprintf("%s / %s / run %d / %s / %s", process, form, i, mode, id))
         cat(sprintf("run %d %-14s ERL p = %.3f | above envelope at r: %s\n", i, id, res$p_value,
                     if (nzchar(res$above)) res$above else "-"))
@@ -229,7 +229,7 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
       save_envelope_plot(res, file.path(out_dir, sprintf("K_env_%s.png", cfg$id)),
                          sprintf("Accidents / %s", cfg$id), ylab = expression(tilde(K)(r) == K(r) - r))
       rows[[length(rows) + 1]] <- data.frame(model_id = cfg$id, erl_p_value = res$p_value,
-                                             r_above = res$above, r_below = res$below, nsim = nsim)
+                                             r_above = res$above, r_below = res$below, r_max = max(res$env$r), nsim = nsim)
       cat(sprintf("%-14s ERL p = %.3f\n", cfg$id, res$p_value))
     }
     write.csv(do.call(rbind, rows), file.path(out_dir, "erl_accident.csv"), row.names = FALSE)
