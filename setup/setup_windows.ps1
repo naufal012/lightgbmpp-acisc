@@ -13,6 +13,7 @@
 
 param(
   [string]$EnvName = "lgbm-acisc",
+  [string]$RHome = "",
   [switch]$SkipCheck
 )
 $ErrorActionPreference = "Stop"
@@ -42,7 +43,18 @@ if (-not $envPath) {
   # environment.yml carries the reference machine's name and prefix; drop both.
   $tmp = Join-Path $env:TEMP "lgbm-acisc-environment.yml"
   Get-Content environment.yml | Where-Object { $_ -notmatch '^(name|prefix):' } | Set-Content $tmp -Encoding utf8
+  # conda < 23.10 defaults to the classic solver, which can search for conflicts
+  # for half an hour; libmamba ships with it and fails fast with a reason.
+  if (-not $env:CONDA_SOLVER) { $env:CONDA_SOLVER = "libmamba" }
   & $conda env create -n $EnvName -f $tmp
+  if ($LASTEXITCODE -ne 0) {
+    # Older conda reports no Windows version, so qtbase (needs __win >= 10.0.17763)
+    # is uninstallable. Qt only serves matplotlib's plot windows, which the code
+    # never uses: retry without the GUI packages; the computing stack is unchanged.
+    Write-Warning "conda env create failed; retrying without the Qt/matplotlib GUI packages."
+    Get-Content $tmp | Where-Object { $_ -notmatch '^\s+- (matplotlib|pyqt|pyqt6-sip|qt[a-z]*)=' } | Set-Content "$tmp.noqt" -Encoding utf8
+    & $conda env create -n $EnvName -f "$tmp.noqt"
+  }
   if ($LASTEXITCODE -ne 0) {
     throw ("conda env create failed. If the message mentions Terms of Service for the 'defaults' channel, " +
            "accept them yourself (conda tos accept ...) or ask whoever administers this machine, then re-run.")
@@ -65,15 +77,25 @@ $env:RETICULATE_PYTHON = $pyFwd
 
 # ---------------------------------------------------------------- 3. R packages
 Step "3/4 R packages (renv)"
+# Every R the machine knows about: system and per-user registry (a non-admin
+# install registers under HKCU), plus the usual folders. R 4.5.1 wins if present
+# (the reference version), else the newest. Override with -RHome.
 $rscript = $null
-try {
-  $rhome = (Get-ItemProperty "HKLM:\SOFTWARE\R-core\R" -ErrorAction Stop).InstallPath
-  $rscript = Join-Path $rhome "bin\Rscript.exe"
-} catch {
-  $cand = Get-ChildItem "C:\Program Files\R" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-  if ($cand) { $rscript = Join-Path $cand.FullName "bin\Rscript.exe" }
+if ($RHome) { $rscript = Join-Path $RHome "bin\Rscript.exe" } else {
+  $homes = @()
+  foreach ($hive in "HKLM:\SOFTWARE\R-core\R", "HKCU:\SOFTWARE\R-core\R") {
+    Get-ChildItem $hive -ErrorAction SilentlyContinue | ForEach-Object {
+      $p = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).InstallPath; if ($p) { $homes += $p } }
+  }
+  foreach ($dir in "C:\Program Files\R", "$env:LOCALAPPDATA\Programs\R", "$env:USERPROFILE\Documents\R") {
+    Get-ChildItem $dir -Directory -Filter "R-*" -ErrorAction SilentlyContinue | ForEach-Object { $homes += $_.FullName }
+  }
+  $homes = $homes | Where-Object { Test-Path (Join-Path $_ "bin\Rscript.exe") } | Select-Object -Unique
+  $pick = $homes | Where-Object { (Split-Path $_ -Leaf) -eq "R-4.5.1" } | Select-Object -First 1
+  if (-not $pick) { $pick = $homes | Sort-Object { [version]((Split-Path $_ -Leaf) -replace '^R-', '') } -Descending | Select-Object -First 1 }
+  if ($pick) { $rscript = Join-Path $pick "bin\Rscript.exe" }
 }
-if (-not $rscript -or -not (Test-Path $rscript)) { throw "Rscript.exe not found. Is R installed under C:\Program Files\R ?" }
+if (-not $rscript -or -not (Test-Path $rscript)) { throw "Rscript.exe not found. Install R 4.5.1, or pass -RHome <R folder>." }
 Write-Host "Rscript: $rscript"
 $rver = & $rscript -e "cat(as.character(getRversion()))"
 if ($rver -ne "4.5.1") { Write-Warning "R $rver here, reference machine has R 4.5.1. Installing R 4.5.1 gives the closest match." }

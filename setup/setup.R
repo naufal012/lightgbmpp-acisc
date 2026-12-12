@@ -5,7 +5,23 @@
 options(repos = c(CRAN = "https://cloud.r-project.org"))
 if (getRversion() < "4.5.0" || getRversion() >= "4.6.0")
   warning(sprintf("renv.lock was made with R 4.5.1; this is R %s. Package binaries may differ.", getRversion()))
-if (!requireNamespace("renv", quietly = TRUE)) install.packages("renv")
+if (!requireNamespace("renv", quietly = TRUE)) {
+  # Without admin rights R's own library is read-only, and Rscript does not
+  # offer to create the personal library: create it and install renv there.
+  if (file.access(.libPaths()[1], 2) != 0) {
+    lib <- Sys.getenv("R_LIBS_USER")
+    dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+    .libPaths(c(lib, .libPaths()))
+  }
+  install.packages("renv", lib = .libPaths()[1])
+}
+# Most locked versions are no longer current on CRAN, which then only offers
+# them as source (needs Rtools). Posit's snapshot of 1 Oct 2025 has Windows
+# binaries of 93 of the 95 CRAN packages; GET's locked version is current on
+# CRAN, and Matrix 1.7-3 ships with R 4.5.1. Set LGBPP_NO_P3M=1 to use CRAN only.
+if (.Platform$OS.type == "windows" && !nzchar(Sys.getenv("LGBPP_NO_P3M")))
+  options(renv.config.repos.override = c(P3M = "https://packagemanager.posit.co/cran/2025-10-01",
+                                         CRAN = "https://cloud.r-project.org"))
 # activate() writes renv/activate.R and .Rprofile without touching renv.lock
 renv::activate(project = getwd())
 renv::restore(project = getwd(), lockfile = "renv.lock", prompt = FALSE)
