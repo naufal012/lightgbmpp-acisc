@@ -52,7 +52,8 @@ ENV_HOLDOUT <- TRUE                      # fit on a THIN_P half, test the held-o
 ENV_NETWORK <- FALSE                     # road-network envelope (too slow; off)
 
 # Validate (road accidents)
-N_TRIALS <- 20L                          # Optuna trials per fold
+N_TRIALS <- 20L                          # Optuna trials per thinning split
+VALIDATE_REPS <- 1L                      # independent thinnings (1 for now; was 5)
 
 USE_RSTUDIO_JOBS <- TRUE
 # ----------------------------------------------------------------------
@@ -123,9 +124,10 @@ switch(TASK,
   aggregate = launch("aggregate", "R/simulation/aggregate_r1.R",
                      c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES)))),
 
-  validate = for (sc in c("blocks", "thin"))
+  validate = for (sc in "thin")   # blocked validation not used in the paper (letter, R1 C3)
     launch(paste0("validate_", sc), "R/application/validate.R",
-           c(paste0("--scheme=", sc), paste0("--n_trials=", N_TRIALS)), main = "validate"),
+           c(paste0("--scheme=", sc), paste0("--n_trials=", N_TRIALS),
+             paste0("--reps=", VALIDATE_REPS)), main = "validate"),
 
   stop("Unknown TASK: ", TASK)
 )

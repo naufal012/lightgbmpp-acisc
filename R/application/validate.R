@@ -176,8 +176,8 @@ calibration_table <- function(nodes, events, n_bins = 10) {
 #' scheme "blocks": one fold per block (k folds).
 #' scheme "thin":   `reps` independent thinnings with retention p.
 #' Returns list(scores, calibration, eval_quad); also writes CSVs to out_dir.
-run_validation <- function(dataset, configs, scheme = c("blocks", "thin"), k = 4,
-                           p = 0.5, reps = 5, seed = 1, out_dir = "results/r1_validation",
+run_validation <- function(dataset, configs, scheme = c("thin", "blocks"), k = 4,
+                           p = 0.5, reps = 1, seed = 1, out_dir = "results/r1_validation",
                            min_test = 5) {
   scheme <- match.arg(scheme)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -254,8 +254,8 @@ run_validation <- function(dataset, configs, scheme = c("blocks", "thin"), k = 4
 
 # ---------------------------------------------------------------------------
 # Road accidents (Table 6). From the repository root:
-#   Rscript R/application/validate.R --scheme=blocks --k=4 --n_trials=20
-#   Rscript R/application/validate.R --scheme=thin --p=0.5 --reps=5
+#   Rscript R/application/validate.R --scheme=blocks --k=4 --n_trials=20   (not used in the paper)
+#   Rscript R/application/validate.R --scheme=thin --p=0.5 --reps=1
 #   add --fixed to skip Optuna (fast check)
 # ---------------------------------------------------------------------------
 # Runs when called by Rscript, or by run_r1.R (which sets R1_MAIN = "validate").
@@ -280,11 +280,11 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "valid
     list(id = paste(tp, ls, sep = "_"), type = tp, loss = ls, tune = tune, n_trials = n_trials)))
   configs <- unlist(configs, recursive = FALSE)
 
-  scheme <- arg("scheme", "blocks")
+  scheme <- arg("scheme", "thin")
   out_dir <- file.path(REPO, arg("out", "results/r1_validation"), scheme)
   write_run_info(out_dir, REPO, a)
   run_validation(ds, configs, scheme = scheme, k = as.integer(arg("k", "4")),
-                 p = as.numeric(arg("p", "0.5")), reps = as.integer(arg("reps", "5")),
+                 p = as.numeric(arg("p", "0.5")), reps = as.integer(arg("reps", "1")),
                  seed = as.integer(arg("seed", "1")), out_dir = out_dir)
 
   # R1.5b: could EFB bundle the two curb indicators?

@@ -132,8 +132,7 @@ Example: one chunk, then aggregate.
 ```
 Rscript R/simulation/run_simulation_r1.R --process=LGCP --start=1 --end=50 --sets=core,baselines
 Rscript R/simulation/aggregate_r1.R --processes=LGCP
-Rscript R/application/validate.R --scheme=blocks --k=4 --n_trials=20
-Rscript R/application/validate.R --scheme=thin --p=0.5 --reps=5
+Rscript R/application/validate.R --scheme=thin --p=0.5 --reps=1 --n_trials=20
 Rscript R/diagnostics/envelopes.R --what=simulation --process=Thomas --form=linear --start=1 --end=50
 ```
 
