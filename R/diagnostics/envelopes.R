@@ -234,7 +234,7 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
         for (m in models) {
           lg <- saved[[m$id]][["fold1"]]
           if (is.null(lg)) {                            # not saved: fit fold 1 here
-            lg <- fit_on_training(m, sim, split, cov_images)$logpred(grid); n_refit <- n_refit + 1L
+            lg <- fit_cv_fold(m, sim, cvs, 1L, cov_images, i)$logpred(grid); n_refit <- n_refit + 1L
           }
           fits[[m$id]] <- grid_to_im(mult * exp(lg), grid, tpl)
         }

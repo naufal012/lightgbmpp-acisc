@@ -26,6 +26,22 @@
 # gamma = c(0.5, 1). Evaluation only: the models keep their fixed hyperparameters.
 # For K = 2, p/(1-p) = 1.
 #
+# Held-out log-likelihoods of fold k (lambda-hat = p/(1-p) * rho-hat at the validation
+# points X_v):
+#   Poisson   sum_{X_v} log lambda-hat - sum_cells vol_c lambda-hat(u_c)   (pixel grid,
+#             the same for every model; comparable across losses)
+#   logistic  sum_{X_v} log(lambda-hat / (lambda-hat + delta))
+#             + sum_{u in D} log(delta(u) / (lambda-hat(u) + delta(u)))
+#             with D the dummy points of the model's OWN training quadrature of fold k
+#             (pois: Poisson scheme; logi_nd2: logistic scheme) and delta = 1/w, the
+#             value the logistic loss uses in training (python/lgbpp.py, xgbpp.py). At a
+#             validation point delta is that of its nearest dummy. Comparable only
+#             between models with the same quadrature scheme (same loss). Kept as a
+#             reserve metric (user, 20 Dec 2026).
+# The logistic scheme's dummies are random (stratified); each fold's training
+# quadrature is therefore built under seed cronie_seed(seed, i, 1, 3, k), so the
+# dummies can be regenerated (recompute_metrics.R) without refitting.
+#
 # Splits are saved per replication (<out>/<process>/<form>/cv_splits/split_<i>.rds)
 # with a signature of the pattern and the configuration; an existing file is
 # reused only if both match, so every model and the envelopes see the same folds.
@@ -105,6 +121,31 @@ points_df <- function(X, cov_images) {
   d
 }
 
+cv_quad_seed <- function(i, k, config = CV_CONFIG) cronie_seed(config$seed, i, 1L, 3L, k)
+
+#' Fit model `m` to the training points of fold k, its quadrature built under the
+#' fold's own seed (the caller's RNG is restored).
+fit_cv_fold <- function(m, sim, cvs, k, cov_images, i, config = CV_CONFIG) {
+  split <- cv_fold_split(sim, cvs, k)
+  cronie_with_seed(cv_quad_seed(i, k, config), fit_on_training(m, sim, split, cov_images))
+}
+
+#' The dummy points of the training quadrature of fold k for scheme `disc`, exactly
+#' as fit_cv_fold() builds them (for recomputation without the model).
+cv_fold_dummies <- function(sim, cvs, k, disc, cov_images, i, config = CV_CONFIG) {
+  split <- cv_fold_split(sim, cvs, k)
+  tq <- cronie_with_seed(cv_quad_seed(i, k, config), build_sim_quad(split$train, disc, cov_images, num_sim_points))
+  tq[tq$label == 0, ]
+}
+
+#' Held-out logistic log-likelihood (see header). lam_val, lam_dummy: lambda-hat at
+#' the validation points and at the dummies; w_dummy: quadrature weights of the
+#' dummies; nn: index of each validation point's nearest dummy.
+heldout_logistic_loglik <- function(lam_val, lam_dummy, w_dummy, nn) {
+  d_dum <- 1 / w_dummy; d_val <- d_dum[nn]
+  sum(log(lam_val / (lam_val + d_val))) + sum(log(d_dum / (lam_dummy + d_dum)))
+}
+
 #' One model, all K folds of one replication.
 #' Returns list(by_fold = data.frame, log_grid = list(fold1 = ..., fold2 = ...)).
 #' by_fold has one row per fold x gamma: prediction error, held-out Poisson
@@ -115,9 +156,9 @@ run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG
   for (k in seq_len(cvs$K)) {
     split <- cv_fold_split(sim, cvs, k)
     status <- "OK"; detail <- ""; err <- rep(NA_real_, length(config$gamma))
-    ll <- NA_real_; expd <- NA_real_; fit_time <- NA_real_
+    ll <- NA_real_; expd <- NA_real_; fit_time <- NA_real_; ll_logi <- NA_real_; n_dum <- NA_integer_
     tryCatch({
-      fit <- fit_on_training(m, sim, split, cov_images)
+      fit <- fit_cv_fold(m, sim, cvs, k, cov_images, i, config)
       fit_time <- fit$fit_time
       lg <- fit$logpred(grid)
       log_grid[[paste0("fold", k)]] <- lg
@@ -127,11 +168,16 @@ run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG
       mult <- cvs$p / (1 - cvs$p)
       expd <- mult * sum(rho_grid * grid$vol)
       ll <- sum(log(mult * rho_val)) - expd
+      dum <- fit$tq[fit$tq$label == -1, ]
+      n_dum <- nrow(dum)
+      nn <- nncross(split$test, ppp(dum$x, dum$y, window = Window(split$test), check = FALSE), what = "which")
+      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * exp(fit$logpred(dum)), dum$vol, nn)
     }, error = function(e) { status <<- "failure"; detail <<- conditionMessage(e) })
     rows[[k]] <- data.frame(run = i, model_id = m$id, fold = k, K = cvs$K, p_val = cvs$p,
                             gamma = config$gamma, n_train = npoints(split$train),
                             n_val = npoints(split$test), error = err,
                             heldout_loglik = ll, heldout_expected = expd,
+                            heldout_logistic_loglik = ll_logi, quad = m$disc, n_dummy = n_dum,
                             fit_time_mins = fit_time, status = status, detail = detail)
   }
   list(by_fold = do.call(rbind, rows), log_grid = log_grid)
@@ -150,9 +196,11 @@ cv_summary_rows <- function(by_fold) {
   }
   f1 <- by_fold[by_fold$gamma == by_fold$gamma[1], ]
   data.frame(Parameter = c(par, "CV Holdout Log-Likelihood", "CV Holdout Log-Likelihood per Event",
+                           "CV Holdout Logistic Log-Likelihood", "CV Holdout Logistic Log-Likelihood per Event",
                            "CV Observed Events", "CV Expected Events", "CV Fit Time (mins)",
                            "CV K", "CV failed folds"),
              Value = c(signif(val, 8), sum(f1$heldout_loglik), sum(f1$heldout_loglik) / sum(f1$n_val),
+                       sum(f1$heldout_logistic_loglik), sum(f1$heldout_logistic_loglik) / sum(f1$n_val),
                        sum(f1$n_val), sum(f1$heldout_expected), round(sum(f1$fit_time_mins), 4),
                        f1$K[1], sum(f1$status != "OK")))
 }

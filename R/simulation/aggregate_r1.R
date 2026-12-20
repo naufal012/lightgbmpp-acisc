@@ -50,6 +50,8 @@ METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likeliho
              CV_L1_g1 = "CV L1 (gamma=1)", CV_L2_g1 = "CV L2 (gamma=1)", CV_L3_g1 = "CV L3 (gamma=1)",
              CV_HoldoutLL = "CV Holdout Log-Likelihood",
              CV_HoldoutLL_per_event = "CV Holdout Log-Likelihood per Event",
+             CV_HoldoutLogiLL = "CV Holdout Logistic Log-Likelihood",
+             CV_HoldoutLogiLL_per_event = "CV Holdout Logistic Log-Likelihood per Event",
              CV_Obs = "CV Observed Events", CV_Exp = "CV Expected Events", CV_FitTime = "CV Fit Time (mins)")
 
 far_out <- function(v) {
@@ -134,12 +136,14 @@ for (proc in PROCESSES) {
   if (length(cv_files)) {
     folds <- bind_rows(lapply(cv_files, read.csv, stringsAsFactors = FALSE)) %>%
       group_by(form, run, model_id, fold, gamma) %>% slice_tail(n = 1) %>% ungroup()
+    if (!"heldout_logistic_loglik" %in% names(folds)) folds$heldout_logistic_loglik <- NA_real_   # before 20 Dec
     by_rep <- folds %>% group_by(process, form, run, model_id, K, p_val, gamma) %>%
       summarise(n_ok = sum(status == "OK"), n_failed = sum(status != "OK"),
                 L1 = if (all(status == "OK")) mean(abs(error)) else NA_real_,
                 L2 = if (all(status == "OK")) mean(error^2) else NA_real_,
                 L3 = if (all(status == "OK")) mean(error)^2 else NA_real_,
                 heldout_loglik = sum(heldout_loglik), n_val = sum(n_val), heldout_expected = sum(heldout_expected),
+                heldout_logistic_loglik = sum(heldout_logistic_loglik),
                 cv_fit_time_mins = sum(fit_time_mins), .groups = "drop")
     if (any(with(by_rep, L1^2 > L2 * (1 + 1e-10) | L3 > L2 * (1 + 1e-10)), na.rm = TRUE))
       stop("Cronie loss inequality violated in ", proc)

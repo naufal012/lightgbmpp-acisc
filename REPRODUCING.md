@@ -206,7 +206,12 @@ et al. (2024), re-implemented from `github.com/akmalabbad/NNPP`, `MLGCP/cronie_c
   pixel grid; its volumes add up to the window area (checked).
 - losses over folds: L1 = mean |e|, L2 = mean e^2, L3 = (mean e)^2 (L1^2 <= L2 and
   L3 <= L2 checked). Also the held-out Poisson log-likelihood of each fold on the
-  grid, and observed vs expected validation counts.
+  grid (comparable across losses), and observed vs expected validation counts.
+- held-out logistic log-likelihood (reserve metric): validation points plus the
+  dummies of the model's own training quadrature of that fold, delta = 1/w as in the
+  logistic loss; comparable only within one quadrature scheme. Each fold's
+  quadrature is built under seed `cronie_seed(123, i, 1, 3, k)`, so
+  `recompute_metrics.R` rebuilds the same dummies.
 
 Rows go to `run_<i>_<sets>_cv.csv`, folds to `<form>/cv/by_fold_<i>_<sets>.csv`; the
 aggregator writes `cv_by_fold.csv`, `cv_by_replication.csv`, `cv_summary.csv` and a

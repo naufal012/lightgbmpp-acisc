@@ -10,8 +10,10 @@
 # model:
 #   full-data fit: MIAE and pixel MISE vs Lambda and vs rho (raw and scaled),
 #                  predicted events on the grid;
-#   CV (fold k):   Cronie prediction error per gamma, held-out Poisson
-#                  log-likelihood, and L1-L3 over the folds.
+#   CV (fold k):   Cronie prediction error per gamma, held-out Poisson and logistic
+#                  log-likelihood, and L1-L3 over the folds. The logistic one needs the
+#                  dummies of each model's training quadrature: they are rebuilt under
+#                  the fold's seed (cv_fold_dummies), as the run built them.
 # lambda-hat at a point is the grid value of the pixel that contains it: the models
 # see only the covariates, which are looked up per pixel (cov_images[[nm]][X]), so
 # this is the value the run computed, up to the saved precision (1e-4 in log).
@@ -44,6 +46,8 @@ tpl <- cov_images[[1]]
 
 #' lambda-hat at the points of X from a grid vector (pixel containing each point).
 at_points <- function(lam_grid, X) grid_to_im(lam_grid, grid, tpl)[X]
+ALL_MODELS <- unlist(MODEL_SETS, recursive = FALSE)
+disc_of <- setNames(vapply(ALL_MODELS, `[[`, "", "disc"), vapply(ALL_MODELS, `[[`, "", "id"))
 
 full_rows <- list(); cv_rows <- list()
 for (i in runs) {
@@ -59,17 +63,26 @@ for (i in runs) {
   fits <- load_lambda_hat_run(lh_dir, i, "cv")
   if (length(fits)) {
     cvs <- cv_split(sim$sim_points, i, CV_CONFIG, file.path(form_dir, "cv_splits", sprintf("split_%04d.rds", i)))
+    dummies <- list()
     for (id in names(fits)) for (k in seq_len(cvs$K)) {
       lg <- fits[[id]][[paste0("fold", k)]]
       if (is.null(lg)) next
       rho_grid <- exp(lg)
-      rho_val <- at_points(rho_grid, cv_fold_split(sim, cvs, k)$test)
+      Xv <- cv_fold_split(sim, cvs, k)$test
+      rho_val <- at_points(rho_grid, Xv)
       mult <- cvs$p / (1 - cvs$p)
       expd <- mult * sum(rho_grid * grid$vol)
+      key <- paste(disc_of[[id]], k)
+      if (is.null(dummies[[key]])) dummies[[key]] <- cv_fold_dummies(sim, cvs, k, disc_of[[id]], cov_images, i)
+      dum <- dummies[[key]]
+      dpp <- ppp(dum$x, dum$y, window = Window(Xv), check = FALSE)
+      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * at_points(rho_grid, dpp), dum$vol,
+                                         nncross(Xv, dpp, what = "which"))
       cv_rows[[length(cv_rows) + 1]] <- data.frame(
         run = i, model_id = id, fold = k, gamma = CV_CONFIG$gamma,
         error = vapply(CV_CONFIG$gamma, function(g) cronie_prediction_error(rho_val, rho_grid, grid$vol, cvs$p, g), 0),
-        heldout_loglik = sum(log(mult * rho_val)) - expd, heldout_expected = expd)
+        heldout_loglik = sum(log(mult * rho_val)) - expd, heldout_expected = expd,
+        heldout_logistic_loglik = ll_logi)
     }
   }
   cat(sprintf("run %d done\n", i))
@@ -107,7 +120,7 @@ if (isTRUE(arg("check", FALSE))) {
     bf <- list.files(file.path(form_dir, "cv"), pattern = "^by_fold_.*\\.csv$", full.names = TRUE)
     stored <- do.call(rbind, lapply(bf, read.csv, stringsAsFactors = FALSE))
     m <- merge(cv, stored, by = c("run", "model_id", "fold", "gamma"), suffixes = c("_recomputed", "_run"))
-    for (v in c("error", "heldout_loglik", "heldout_expected"))
+    for (v in c("error", "heldout_loglik", "heldout_expected", "heldout_logistic_loglik"))
       cat(sprintf("  CV %-25s %.2e  (n = %d)\n", v,
                   max(reldiff(m[[paste0(v, "_recomputed")]], m[[paste0(v, "_run")]])), nrow(m)))
     cat(sprintf("  CV losses: L1^2 <= L2 and L3 <= L2 hold for all %d run x model x gamma\n", nrow(losses)))
