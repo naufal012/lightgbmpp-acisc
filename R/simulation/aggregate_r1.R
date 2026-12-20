@@ -5,9 +5,15 @@
 #   Rscript R/simulation/aggregate_r1.R [--out=results/r1] [--processes=Poisson,Thomas,LGCP]
 #
 # Writes <out>/<process>/FINAL_SUMMARY_R1_<process>.xlsx with sheets
-#   Summary  one row per (intensity form, model_id): N, mean, SD, median, IQR
-#   Runs     every replication, wide format
-#   Errors   replications whose fit failed
+#   Summary     one row per (intensity form, mode, model_id): N, mean, SD, median, IQR
+#               (mode full = fitted to all points, cv = Cronie CV, thin = old thinning)
+#   Runs        every replication, wide format
+#   Errors      replications whose fit failed
+#   Importance  split counts and gain per covariate x model x form (full-data fit):
+#               mean, SD, mean share of the model's total, mean rank (1 = most used)
+#   CV_summary  Cronie CV losses per form x model x gamma x loss (mean, SD, median, IQR)
+# and, when CV rows exist, <out>/<process>/cv_by_fold.csv, cv_by_replication.csv and
+# cv_summary.csv (as NNPP's cronie_write_results), plus importance_all.csv.
 #
 # No replication is dropped. Instead `N_far_out_MISE` counts replications whose
 # scaled MISE lies beyond Q3 + 3 IQR of that cell (Tukey's "far out"), which is the
@@ -32,7 +38,19 @@ METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likeliho
              HoldoutLL = "Holdout Log-Likelihood", HoldoutLL_per_event = "Holdout Log-Likelihood per Event",
              HoldoutObs = "Holdout Observed Events", HoldoutExp = "Holdout Expected Events",
              TrainObs = "Train Events", TrainExp = "Train Expected Events",
-             MISE_thin = "Scaled MISE (thinned)", MISE_thin_pixel = "Scaled MISE (pixel, thinned)")
+             MISE_thin = "Scaled MISE (thinned)", MISE_thin_pixel = "Scaled MISE (pixel, thinned)",
+             # pixel grid, full-data fit (Dec 2026): Lambda = realised, rho = marginal
+             MIAE_Lambda = "Scaled MIAE (Lambda)", MIAE_rho = "Scaled MIAE (rho)",
+             MISEpx_Lambda = "Scaled MISE pixel (Lambda)", MISEpx_rho = "Scaled MISE pixel (rho)",
+             MIAE_Lambda_raw = "MIAE (Lambda)", MIAE_rho_raw = "MIAE (rho)",
+             MISEpx_Lambda_raw = "MISE pixel (Lambda)", MISEpx_rho_raw = "MISE pixel (rho)",
+             PredEvents_grid = "Predicted Events (grid)",
+             # Cronie CV (mode = "cv")
+             CV_L1_g0.5 = "CV L1 (gamma=0.5)", CV_L2_g0.5 = "CV L2 (gamma=0.5)", CV_L3_g0.5 = "CV L3 (gamma=0.5)",
+             CV_L1_g1 = "CV L1 (gamma=1)", CV_L2_g1 = "CV L2 (gamma=1)", CV_L3_g1 = "CV L3 (gamma=1)",
+             CV_HoldoutLL = "CV Holdout Log-Likelihood",
+             CV_HoldoutLL_per_event = "CV Holdout Log-Likelihood per Event",
+             CV_Obs = "CV Observed Events", CV_Exp = "CV Expected Events", CV_FitTime = "CV Fit Time (mins)")
 
 far_out <- function(v) {
   v <- v[is.finite(v)]
@@ -45,7 +63,7 @@ for (proc in PROCESSES) {
   proc_dir <- file.path(OUT, proc)
   if (!dir.exists(proc_dir)) { cat("[skip] no results for", proc, "\n"); next }
   files <- list.files(proc_dir, pattern = "^run_.*\\.csv$", recursive = TRUE, full.names = TRUE)
-  files <- files[basename(dirname(files)) == "rows"]
+  files <- files[basename(dirname(files)) == "rows" & !startsWith(basename(files), "importance_")]
   if (!length(files)) next
 
   long <- bind_rows(lapply(files, function(f) {
@@ -89,10 +107,61 @@ for (proc in PROCESSES) {
     names(summary)[hit] <- paste0(k, "_", substring(names(summary)[hit], nchar(pre) + 1))
   }
 
+  # ---- feature importance (full-data fit) ----
+  imp_files <- list.files(proc_dir, pattern = "^importance_.*\\.csv$", recursive = TRUE, full.names = TRUE)
+  imp_files <- imp_files[basename(dirname(imp_files)) == "rows"]
+  imp_summary <- NULL
+  if (length(imp_files)) {
+    imp <- bind_rows(lapply(imp_files, read.csv, stringsAsFactors = FALSE)) %>%
+      group_by(form, run, model_id, feature) %>% slice_tail(n = 1) %>% ungroup() %>%
+      group_by(form, run, model_id) %>%
+      mutate(split_share = split / sum(split), gain_share = gain / sum(gain),
+             split_rank = rank(-split, ties.method = "average"), gain_rank = rank(-gain, ties.method = "average")) %>%
+      ungroup()
+    imp_summary <- imp %>% group_by(form, model_id, feature) %>%
+      summarise(N = n(), split_mean = mean(split), split_sd = sd(split), split_share_mean = mean(split_share),
+                split_rank_mean = mean(split_rank), gain_mean = mean(gain), gain_sd = sd(gain),
+                gain_share_mean = mean(gain_share), gain_rank_mean = mean(gain_rank), .groups = "drop") %>%
+      mutate(form = factor(form, c("linear", "complex", "complex_sparse"))) %>%
+      arrange(form, model_id, split_rank_mean)
+    write.csv(imp, file.path(proc_dir, "importance_all.csv"), row.names = FALSE)
+  }
+
+  # ---- Cronie CV (as NNPP cronie_write_results) ----
+  cv_files <- list.files(proc_dir, pattern = "^by_fold_.*\\.csv$", recursive = TRUE, full.names = TRUE)
+  cv_files <- cv_files[basename(dirname(cv_files)) == "cv"]
+  cv_summary <- NULL
+  if (length(cv_files)) {
+    folds <- bind_rows(lapply(cv_files, read.csv, stringsAsFactors = FALSE)) %>%
+      group_by(form, run, model_id, fold, gamma) %>% slice_tail(n = 1) %>% ungroup()
+    by_rep <- folds %>% group_by(process, form, run, model_id, K, p_val, gamma) %>%
+      summarise(n_ok = sum(status == "OK"), n_failed = sum(status != "OK"),
+                L1 = if (all(status == "OK")) mean(abs(error)) else NA_real_,
+                L2 = if (all(status == "OK")) mean(error^2) else NA_real_,
+                L3 = if (all(status == "OK")) mean(error)^2 else NA_real_,
+                heldout_loglik = sum(heldout_loglik), n_val = sum(n_val), heldout_expected = sum(heldout_expected),
+                cv_fit_time_mins = sum(fit_time_mins), .groups = "drop")
+    if (any(with(by_rep, L1^2 > L2 * (1 + 1e-10) | L3 > L2 * (1 + 1e-10)), na.rm = TRUE))
+      stop("Cronie loss inequality violated in ", proc)
+    cv_summary <- by_rep %>% pivot_longer(c(L1, L2, L3), names_to = "loss") %>%
+      group_by(process, form, model_id, gamma, loss) %>%
+      summarise(N_valid = sum(is.finite(value)), N_failed = sum(!is.finite(value)),
+                mean = mean(value, na.rm = TRUE), sd = sd(value, na.rm = TRUE),
+                median = median(value, na.rm = TRUE), q25 = quantile(value, .25, na.rm = TRUE),
+                q75 = quantile(value, .75, na.rm = TRUE), .groups = "drop") %>%
+      mutate(IQR = q75 - q25, form = factor(form, c("linear", "complex", "complex_sparse"))) %>%
+      arrange(form, gamma, loss, model_id)
+    write.csv(folds, file.path(proc_dir, "cv_by_fold.csv"), row.names = FALSE)
+    write.csv(by_rep, file.path(proc_dir, "cv_by_replication.csv"), row.names = FALSE)
+    write.csv(cv_summary, file.path(proc_dir, "cv_summary.csv"), row.names = FALSE)
+  }
+
   wb <- createWorkbook()
   addWorksheet(wb, "Summary"); writeData(wb, "Summary", summary)
   addWorksheet(wb, "Runs");    writeData(wb, "Runs", wide)
   addWorksheet(wb, "Errors");  writeData(wb, "Errors", errors)
+  if (!is.null(imp_summary)) { addWorksheet(wb, "Importance"); writeData(wb, "Importance", imp_summary) }
+  if (!is.null(cv_summary))  { addWorksheet(wb, "CV_summary"); writeData(wb, "CV_summary", cv_summary) }
   path <- file.path(proc_dir, paste0("FINAL_SUMMARY_R1_", proc, ".xlsx"))
   saveWorkbook(wb, path, overwrite = TRUE)
   cat(sprintf("%s: %d replication rows, %d errors -> %s\n", proc, nrow(wide), nrow(errors), path))

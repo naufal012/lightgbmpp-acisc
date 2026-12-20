@@ -5,8 +5,11 @@
 # processes, phase by phase, each phase waiting for the previous one:
 #
 #   1. timing pass   - one serial job, alone on the machine (fit times for the paper)
-#   2. simulation    - processes x chunks jobs; each does full-data, then thinned
-#   3. envelopes     - processes x forms x env_chunks jobs (held-out ERL envelopes)
+#   2. simulation    - processes x chunks jobs; each does full-data, then Cronie CV
+#                      (K = 2), saving lambda-hat on the pixel grid
+#   3. envelopes     - processes x forms x env_chunks jobs: ERL envelope of CV fold 1's
+#                      validation points under the fold-1 fit (read from the saved
+#                      grids, no refit), null = the data's process
 #   4. aggregation   - FINAL_SUMMARY_R1_<process>.xlsx
 #
 # Settings come from R1_SETTINGS (set by run_r1.R). Worker logs: logs/p_*.log.
@@ -42,7 +45,7 @@ if (isTRUE(s$run_timing)) {
 }
 
 # ---- 2. simulation ----------------------------------------------------------
-modes <- c(if (isTRUE(s$run_full)) "full", if (isTRUE(s$run_thinned)) "thin")
+modes <- c(if (isTRUE(s$run_full)) "full", if (isTRUE(s$run_cv)) "cv", if (isTRUE(s$run_thinned)) "thin")
 if (length(modes)) {
   jobs <- list()
   for (p in s$processes) for (ch in chunks(s$runs, s$chunks)) {
@@ -57,8 +60,8 @@ if (length(modes)) {
   rows_done <- function() {
     f <- list.files(file.path(repo, s$out), pattern = "^run_.*\\.csv$", recursive = TRUE)
     f <- f[grepl("/rows/", f) & grepl(paste0("^(", paste(s$processes, collapse = "|"), ")/"), f)]
-    thin <- grepl("_thin\\.csv$", f)
-    n <- (if ("full" %in% modes) sum(!thin) else 0) + (if ("thin" %in% modes) sum(thin) else 0)
+    md <- ifelse(grepl("_thin\\.csv$", f), "thin", ifelse(grepl("_cv\\.csv$", f), "cv", "full"))
+    n <- sum(md %in% modes)
     sprintf("%d/%d replication files", n, expected)
   }
   d <- spawn_jobs(repo, jobs)
@@ -75,8 +78,9 @@ if (isTRUE(s$run_envelopes)) {
       script = "R/diagnostics/envelopes.R", main = "envelopes",
       args = c("--what=simulation", paste0("--process=", p), paste0("--form=", f),
                paste0("--start=", min(ch)), paste0("--end=", max(ch)), paste0("--nsim=", s$env_nsim),
-               paste0("--holdout=", s$env_holdout), paste0("--thin-p=", s$thin_p),
-               paste0("--out=", s$out, "_envelopes")))
+               paste0("--holdout=", s$env_holdout), paste0("--split=", s$env_split),
+               paste0("--null=", s$env_null), paste0("--sim-out=", s$out),
+               paste0("--thin-p=", s$thin_p), paste0("--out=", s$out, "_envelopes")))
   }
   d <- spawn_jobs(repo, jobs)
   all_jobs <- c(all_jobs, vapply(jobs, `[[`, "", "name"))
@@ -104,5 +108,6 @@ cat(sprintf("\nPipeline finished %s (%.1f h)\n", format(Sys.time()),
 cat(if (length(bad)) sprintf("ERRORS in: %s (see logs/)\n", csv(bad)) else "No errors in any job log.\n")
 cat(sprintf("Results:\n  simulation  %s/<process>/FINAL_SUMMARY_R1_<process>.xlsx\n", s$out),
     if (isTRUE(s$run_timing)) sprintf("  timing      %s_timing/<process>/FINAL_SUMMARY_R1_<process>.xlsx\n", s$out),
-    if (isTRUE(s$run_envelopes)) sprintf("  envelopes   %s_envelopes/<process>/<form>/erl_*.csv and *.png\n", s$out),
+    if (isTRUE(s$run_envelopes)) sprintf("  envelopes   %s_envelopes/<process>/<form>/erl_*.csv, curves_*.csv.gz, *.png\n", s$out),
+    if ("cv" %in% modes) sprintf("  CV          %s/<process>/<form>/cv/ and cv_*.csv\n", s$out),
     sep = "")

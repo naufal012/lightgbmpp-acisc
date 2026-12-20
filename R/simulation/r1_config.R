@@ -11,10 +11,14 @@ suppressPackageStartupMessages({
   library(openxlsx); library(RColorBrewer); library(viridis)
 })
 source(file.path(REPO, "R/simulation/lgbpp_env.R"))
-connect_python(REPO)
+# options(r1.no_python = TRUE) skips Python, for scripts that only read saved
+# results (recompute_metrics.R); the trainers then cannot be called.
+if (!isTRUE(getOption("r1.no_python"))) connect_python(REPO)
 source(file.path(REPO, "R/simulation/simulate_processes.R"))
 source(file.path(REPO, "R/simulation/wrapper_spp.R"))
 source(file.path(REPO, "R/simulation/thinning_sim.R"))
+source(file.path(REPO, "R/simulation/eval_grid.R"))
+source(file.path(REPO, "R/simulation/cronie_cv.R"))
 
 # Trainers called by run_analysis(). Unlike run_simulation_spp.R they add no
 # hyperparameters of their own: everything comes from the MODEL_SETS entry.

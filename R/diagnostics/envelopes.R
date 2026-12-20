@@ -31,10 +31,38 @@
 # Usage, from the repository root:
 #   Rscript R/diagnostics/envelopes.R --what=simulation --process=Thomas \
 #           --form=linear --start=1 --end=50 [--nsim=199] [--sets=core] \
-#           [--holdout=TRUE --thin-p=0.5]
-# With --holdout=TRUE (default) the models are fitted to a p-thinned training half
-# and the envelope is built for the held-out half with intensity (1-p)/p * lambda-hat,
-# so the tested points were not used to fit lambda-hat (no plug-in bias).
+#           [--holdout=TRUE] [--split=cv|thin] [--null=process|poisson] \
+#           [--sim-out=results/r1] [--thin-p=0.5]
+#
+# Which points are tested (--holdout=TRUE, default): the tested points were not
+# used to fit lambda-hat (no plug-in bias).
+#   --split=cv (default, Dec 2026): fold 1 of the Cronie CV of run_simulation_r1.R
+#     --mode=cv (Multinomial, K = 2, same split file): lambda-hat is fitted to the
+#     fold-1 training points (label 2) and the envelope is built for the fold-1
+#     validation points (label 1) with intensity p/(1-p) * lambda-hat = lambda-hat
+#     (p = 1/K = 0.5). lambda-hat is read from <sim-out>/<process>/<form>/lambda_hat
+#     (saved by the CV run), so nothing is refitted; if it is missing, the model is
+#     fitted here on the same fold. Only fold 1 is tested: one test per replication.
+#   --split=thin: the old single p-thinning (thin_replication, 12-13 Dec run), test
+#     intensity (1-p)/p * lambda-hat.
+# --holdout=FALSE fits and tests the full pattern.
+#
+# Null (--null):
+#   process (default, Dec 2026): simulate the process that generated the data
+#     (Poisson, Thomas or LGCP) with its TRUE clustering parameters and lambda-hat
+#     as intensity: "is lambda-hat suitable for this process?". Only lambda-hat can
+#     then cause a rejection. The "truth" row uses the marginal intensity rho(u)
+#     (base_intensity), not the realised surface Lambda(u): a Cox process given
+#     Lambda is Poisson, so Lambda under a cluster null says nothing.
+#   poisson: rpoispp(lambda-hat), "is there clustering that lambda-hat does not
+#     explain?" (the 12 Dec run); "truth" is Lambda.
+#
+# Output per (process, form), chunk start-end:
+#   erl_<mode>_<start>_<end>.csv     one row per replication x intensity: ERL p, r-ranges
+#   curves_<mode>_<start>_<end>.csv.gz  the envelope curves of EVERY replication
+#                                    (r, obs, central, lo, hi), so any run can be
+#                                    redrawn with R/diagnostics/plot_envelope_from_csv.R
+#   L_env_<mode>_run<i>_<model>.png  plots for the first 10 replications of the chunk
 #   Rscript R/diagnostics/envelopes.R --what=application [--nsim=99] [--fixed]
 
 suppressPackageStartupMessages({ library(spatstat); library(spatstat.linnet); library(GET) })
@@ -60,6 +88,20 @@ erl_test <- function(env, alpha = 0.05) {
        above = ranges(d$obs > d$hi), below = ranges(d$obs < d$lo))
 }
 
+#' Expression simulating one pattern with intensity `lambda_hat` in window `W` under
+#' the null process. Clustering parameters are those of simulate_processes.R (keep
+#' in step). Independent p-thinning leaves them unchanged and only scales the
+#' intensity, so the same values hold for the held-out half.
+null_simulator <- function(process = c("Poisson", "LGCP", "Thomas")) {
+  switch(match.arg(process),
+    Poisson = expression(rpoispp(lambda_hat, win = W, forcewin = TRUE)),
+    # E exp(N(m, 1)) = exp(m + 1/2), hence the -1/2: the intensity is lambda_hat.
+    LGCP = expression(rLGCP(model = "gauss", mu = log(eval.im(pmax(lambda_hat, 1e-10))) - 1/2,
+                            win = W, var = 1, scale = 0.05, saveLambda = FALSE)),
+    Thomas = expression(rThomas(kappa = kappa, scale = 5e-2 * sum(W$xrange),
+                                mu = lambda_hat / kappa, win = W)))
+}
+
 #' Planar: X ppp, lambda_hat im. Recentred inhomogeneous L, ERL envelope.
 #'
 #' Speed and consistency: the simulation windows are pixel masks that fill their
@@ -78,12 +120,13 @@ erl_test <- function(env, alpha = 0.05) {
 #' about half of the false rejections. The test then concerns the shape of the
 #' intensity and the second-order structure, not the overall level.
 envelope_planar <- function(X, lambda_hat, nsim = 199, rmax = NULL, correction = "translate",
-                            normpower = 2) {
+                            normpower = 2, null = "Poisson") {
   W <- Window(X)
   if (W$type == "mask" && all(W$m)) W <- as.rectangle(W)
   X <- ppp(X$x, X$y, window = W)
   lambda_hat <- as.im(lambda_hat, W = W, dimyx = c(101, 201))
-  sim_expr <- expression(rpoispp(lambda_hat, win = W, forcewin = TRUE))
+  kappa <- sum(W$yrange) * 5 * area(W)          # Thomas parent intensity
+  sim_expr <- null_simulator(null)
   env <- envelope(X, Linhom, nsim = nsim, simulate = sim_expr, lambda = lambda_hat,
                   correction = correction, rmax = rmax, normpower = normpower,
                   transform = expression(. - r), savefuns = TRUE, verbose = FALSE)
@@ -107,11 +150,34 @@ envelope_network <- function(X, lambda_hat, nsim = 99, rmax = NULL) {
   c(list(env = env), erl_test(env))
 }
 
+#' The curves of an ERL test as a data.frame (r, obs, central, lo, hi).
+envelope_curves <- function(res) {
+  d <- as.data.frame(res$test)
+  data.frame(r = d$r, obs = d$obs, central = d$central, lo = d$lo, hi = d$hi)
+}
+
+#' Plot envelope curves (from envelope_curves() or a curves CSV). Drawn here rather
+#' than with GET's plot(), whose legend labels the grey band "Data function".
+#' Grey band: 95% global ERL envelope; dashed: central function (mean of the
+#' simulations); black: the data; red points: r where the data leave the band.
+plot_envelope_curves <- function(d, main, p_value, ylab = expression(tilde(L)(r) == L(r) - r)) {
+  out <- d[d$obs > d$hi | d$obs < d$lo, ]
+  ggplot2::ggplot(d, ggplot2::aes(x = r)) +
+    ggplot2::geom_ribbon(ggplot2::aes(ymin = lo, ymax = hi, fill = "95% global envelope (ERL)")) +
+    ggplot2::geom_line(ggplot2::aes(y = central, linetype = "Central function"), colour = "grey30") +
+    ggplot2::geom_line(ggplot2::aes(y = obs, linetype = "Data"), colour = "black") +
+    ggplot2::geom_point(data = out, ggplot2::aes(y = obs, colour = "Data outside envelope"), size = 1) +
+    ggplot2::scale_fill_manual(NULL, values = "grey75") +
+    ggplot2::scale_linetype_manual(NULL, values = c("Central function" = "dashed", "Data" = "solid")) +
+    ggplot2::scale_colour_manual(NULL, values = "red") +
+    ggplot2::labs(title = main, subtitle = sprintf("95%% global ERL envelope, p = %.3f", p_value),
+                  x = "r", y = ylab) +
+    ggplot2::theme_bw() + ggplot2::theme(legend.position = "bottom")
+}
+
 save_envelope_plot <- function(res, path, main, ylab = expression(tilde(L)(r) == L(r) - r)) {
-  p <- plot(res$test) +
-    ggplot2::labs(title = main, subtitle = sprintf("95%% global ERL envelope, p = %.3f", res$p_value),
-                  y = ylab)
-  ggplot2::ggsave(path, p, width = 7, height = 5, dpi = 130)
+  ggplot2::ggsave(path, plot_envelope_curves(envelope_curves(res), main, res$p_value, ylab),
+                  width = 7, height = 5, dpi = 130)
 }
 
 # ---------------------------------------------------------------------------
@@ -138,23 +204,45 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
     out_dir <- file.path(out_root, process, form); dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
     write_run_info(out_dir, REPO, a)
     cov_images <- make_cov_images(FORMS[[form]]$names)
-    # --holdout=TRUE (default): fit on a p-thinned training half, test the held-out
-    # half with intensity (1-p)/p * lambda-hat. The test points were not used to fit
-    # lambda-hat, which removes the plug-in bias of testing a fitted intensity on its
-    # own data. --holdout=FALSE: fit and test on the full pattern.
     holdout <- !identical(tolower(as.character(arg("holdout", "TRUE"))), "false")
+    split_kind <- match.arg(arg("split", "cv"), c("cv", "thin"))
     p <- as.numeric(arg("thin-p", "0.5"))
-    mode <- if (holdout) sprintf("holdout_p%s", p) else "full"
+    null_arg <- match.arg(arg("null", "process"), c("process", "poisson"))
+    null <- if (null_arg == "process") process else "Poisson"
+    sim_out <- file.path(REPO, arg("sim-out", "results/r1"), process, form)
+    mode <- if (!holdout) "full" else if (split_kind == "cv")
+      sprintf("cv%s_k%d_fold1", CV_CONFIG$method, CV_CONFIG$K) else sprintf("holdout_p%s", p)
+    mode <- paste0(mode, if (null_arg == "process") "_nullprocess" else "_nullpoisson")
     out_file <- file.path(out_dir, sprintf("erl_%s_%d_%d.csv", mode, min(runs), max(runs)))
+    curve_file <- file.path(out_dir, sprintf("curves_%s_%d_%d.csv.gz", mode, min(runs), max(runs)))
+    grid <- build_eval_grid(cov_images)
+    tpl <- cov_images[[1]]
 
-    rows <- list()
+    rows <- list(); curves <- list(); n_refit <- 0L
     for (i in runs) {
       sim <- simulate_replication(process, form, i)
-      if (holdout) {
-        split <- thin_replication(sim, i, p)          # same split as run_simulation_r1.R --thinning
+      # Truth: rho under the process null (Lambda given the realisation is Poisson),
+      # Lambda under the Poisson null.
+      ref <- if (null_arg == "process" && !is.null(sim$base_intensity)) sim$base_intensity else sim$intensity
+      if (holdout && split_kind == "cv") {
+        cvs <- cv_split(sim$sim_points, i, CV_CONFIG, file.path(sim_out, "cv_splits", sprintf("split_%04d.rds", i)))
+        split <- cv_fold_split(sim, cvs, 1L)
+        X <- split$test; mult <- cvs$p / (1 - cvs$p)
+        truth <- ref; truth$v <- truth$v * cvs$p     # intensity of the validation points
+        fits <- list(truth = truth)
+        saved <- load_lambda_hat_run(file.path(sim_out, "lambda_hat"), i, "cv")
+        for (m in models) {
+          lg <- saved[[m$id]][["fold1"]]
+          if (is.null(lg)) {                            # not saved: fit fold 1 here
+            lg <- fit_on_training(m, sim, split, cov_images)$logpred(grid); n_refit <- n_refit + 1L
+          }
+          fits[[m$id]] <- grid_to_im(mult * exp(lg), grid, tpl)
+        }
+      } else if (holdout) {
+        split <- thin_replication(sim, i, p)          # same split as run_simulation_r1.R --mode=thin
         X <- split$test; mult <- (1 - p) / p
         # Reference: the true intensity of the held-out pattern, (1-p) * lambda.
-        truth <- sim$intensity; truth$v <- truth$v * (1 - p)
+        truth <- ref; truth$v <- truth$v * (1 - p)
         fits <- list(truth = truth)
         for (m in models) {
           fit <- fit_on_training(m, sim, split, cov_images)
@@ -165,8 +253,11 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
       } else {
         X <- sim$sim_points
         # Reference: the true intensity. For Poisson this should not reject.
-        fits <- list(truth = sim$intensity)
+        fits <- list(truth = ref)
+        saved <- load_lambda_hat_run(file.path(sim_out, "lambda_hat"), i, "full")
         for (m in models) {
+          lg <- saved[[m$id]][["full"]]
+          if (!is.null(lg)) { fits[[m$id]] <- grid_to_im(exp(lg), grid, tpl); next }
           tmp <- file.path(tempdir(), sprintf("env_%s_%d_%s", process, i, m$id))
           run_analysis(model_type = m$type, loss_type = m$loss, sim_data = pick_sim_data(sim, m$disc),
                        sim_intensity = sim$intensity, sim_points = X, base_output_dir = tmp,
@@ -174,22 +265,29 @@ if (sys.nframe() == 0L || identical(get0("R1_MAIN", envir = globalenv()), "envel
                        scale_factor = scale_factor, cov_images = cov_images,
                        save_outputs = FALSE, save_lambda_hat = TRUE)
           fits[[m$id]] <- readRDS(file.path(tmp, paste0(m$type, "_fixed"), m$loss, "lambda_hat_pixel.rds"))
+          n_refit <- n_refit + 1L
         }
       }
       for (id in names(fits)) {
         set.seed(i)
-        res <- envelope_planar(X, fits[[id]], nsim = nsim)
+        res <- envelope_planar(X, fits[[id]], nsim = nsim, null = null)
         rows[[length(rows) + 1]] <- data.frame(process = process, form = form, run = i, mode = mode,
                                                model_id = id, n_test = npoints(X),
                                                erl_p_value = res$p_value, r_above = res$above,
                                                r_below = res$below, r_max = max(res$env$r), nsim = nsim)
+        curves[[length(curves) + 1]] <- data.frame(process = process, form = form, run = i, mode = mode,
+                                                   model_id = id, null = null, erl_p_value = res$p_value,
+                                                   envelope_curves(res))
         if (i < runs[1] + 10) save_envelope_plot(res, file.path(out_dir, sprintf("L_env_%s_run%d_%s.png", mode, i, id)),
                                              sprintf("%s / %s / run %d / %s / %s", process, form, i, mode, id))
         cat(sprintf("run %d %-14s ERL p = %.3f | above envelope at r: %s\n", i, id, res$p_value,
                     if (nzchar(res$above)) res$above else "-"))
       }
-      write.csv(do.call(rbind, rows), out_file, row.names = FALSE)   # after every replication
+      # after every replication
+      write.csv(do.call(rbind, rows), out_file, row.names = FALSE)
+      gz <- gzfile(curve_file, "w"); write.csv(do.call(rbind, curves), gz, row.names = FALSE); close(gz)
     }
+    if (n_refit) cat(sprintf("note: %d fits were not in %s and were refitted here\n", n_refit, sim_out))
     rej <- aggregate(erl_p_value ~ model_id, do.call(rbind, rows), function(p) mean(p < 0.05))
     names(rej)[2] <- "rejection_rate_5pct"; print(rej)
 

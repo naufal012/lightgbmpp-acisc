@@ -69,8 +69,8 @@ and reports progress in its log:
 | Phase | What it does | Switch |
 |---|---|---|
 | 1. Timing pass | `TIMING_RUNS` replications, serially, alone on the machine. **Use these fit times in the paper** — parallel jobs slow each fit by up to ~25%. | `RUN_TIMING` |
-| 2. Simulation | All scenarios (3 processes x 3 intensity forms), in parallel. Each job runs its full-data replications, then the thinned ones. | `RUN_FULL`, `RUN_THINNED` |
-| 3. Envelopes | Held-out ERL envelopes for `ENV_RUNS` replications. | `RUN_ENVELOPES` |
+| 2. Simulation | All scenarios (3 processes x 3 intensity forms), in parallel. Each job runs its full-data replications, then the cross-validation (Cronie et al., K = 2). | `RUN_FULL`, `RUN_CV` (`RUN_THINNED`: old thinning, off) |
+| 3. Envelopes | ERL envelopes for `ENV_RUNS` replications: CV fold 1, null = the data's process. Reads the fitted intensities saved in phase 2, no refit. | `RUN_ENVELOPES` |
 | 4. Summaries | Excel workbooks. | always |
 
 Pressing Source again with the same settings **resumes**: finished replications
@@ -85,17 +85,33 @@ Single phases are available as `TASK <- "check" | "simulation" | "timing" |
 
 ```
 results/r1/<process>/FINAL_SUMMARY_R1_<process>.xlsx     main results
+          /<process>/cv_by_fold.csv, cv_by_replication.csv, cv_summary.csv   CV results
+          /<process>/importance_all.csv                   importance, every run
           /<process>/<form>/rows/run_<i>_<sets>.csv       one file per replication
-                                    run_<i>_<sets>_thin.csv  (thinned mode)
+                                    run_<i>_<sets>_cv.csv    (CV mode)
+                                    importance_<i>_<sets>.csv  split count + gain
+          /<process>/<form>/lambda_hat/run_<i>_<sets>_<full|cv>.rds  fitted log-intensity
+                                                          on the pixel grid (every fit)
+          /<process>/<form>/cv/by_fold_<i>_<sets>.csv     CV per fold
+          /<process>/<form>/cv_splits/split_<i>.rds       CV fold labels
 results/r1_timing/<process>/FINAL_SUMMARY_R1_<process>.xlsx   timings for the paper
-results/r1_envelopes/<process>/<form>/erl_*.csv, L_env_*.png  envelope tests
+results/r1_envelopes/<process>/<form>/erl_*.csv           envelope tests
+                                     curves_*.csv.gz      envelope curves, every run
+                                     L_env_*.png          plots, first 10 runs
 logs/p_*.log                                              worker logs
 ```
 
-Each workbook has three sheets: **Summary** (one row per form x mode x model: N,
+Each workbook has the sheets **Summary** (one row per form x mode x model: N,
 mean, SD, median, IQR of every metric, and the number of far-out replications),
-**Runs** (every replication) and **Errors**. Every output folder also gets a
-`run_info_<time>.txt` with the git commit, package versions and machine.
+**Runs** (every replication), **Errors**, **Importance** (split count and gain per
+covariate: mean, SD, share, mean rank) and **CV_summary**. Every output folder also
+gets a `run_info_<time>.txt` with the git commit, package versions and machine.
+
+Nothing has to be refitted to recompute a metric or an envelope:
+`R/simulation/recompute_metrics.R` recomputes MIAE, pixel MISE, predicted counts
+and the CV errors from the saved grids (no Python), and
+`R/diagnostics/plot_envelope_from_csv.R` draws the envelope of any replication
+from the saved curves.
 
 ### What is computed
 
@@ -114,20 +130,29 @@ All use the fixed hyperparameters of Tables 1-3 (`learning_rate = 0.001`, no L1/
 **Modes**:
 
 - **Full-data** — each model is fitted to the whole simulated pattern. Metrics: MISE
-  against the true intensity (smoothed, as in the paper; pixel-centre MISE optional
-  with `PIXEL_MISE <- TRUE`), in-sample Poisson and logistic log-likelihood,
-  predicted vs true number of events, fit time.
-- **Thinned** — each replication is split by independent thinning (retention
-  `THIN_P`); models are fitted to the training part and scored on the held-out part:
-  held-out Poisson log-likelihood on one quadrature shared by all models and losses,
-  observed vs expected held-out events, and MISE of lambda-hat / p.
+  against the true intensity (smoothed, as in the paper), MIAE and pixel MISE on the
+  pixel grid against both the realised intensity Lambda and the marginal intensity
+  rho (they coincide for Poisson), in-sample Poisson and logistic log-likelihood,
+  predicted vs true number of events, fit time, and feature importance (split count
+  and gain).
+- **Cross-validation** — thinning CV of Cronie et al. (2024) as in
+  `github.com/akmalabbad/NNPP` (`MLGCP/cronie_cv_core.R`): Multinomial, K = 2, seed
+  123, gamma = 0.5 and 1. Each point gets a fold label; every model is fitted to the
+  points outside fold k and scored on fold k with the prediction error e_gamma;
+  losses L1 = mean |e|, L2 = mean e^2, L3 = (mean e)^2 over the folds. Also the
+  held-out Poisson log-likelihood per fold. Evaluation only: fixed hyperparameters.
+  Code: `R/simulation/cronie_cv.R`.
+- **Thinned** (old, 12-13 Dec run; off) — one p = 0.5 thinning per replication,
+  `R/simulation/thinning_sim.R`.
 
 **Envelopes**: recentred inhomogeneous L-function, L(r) - r, with a 95% global
 envelope (extreme rank length, Myllymaki et al. 2017; package `GET`) from 199
-simulations of a Poisson process with the **fitted** intensity — following Artis,
-Choiruddin, Coeurjolly & Letue (arXiv:2512.23772). By default the model is fitted to
-a thinned half and the envelope is built for the held-out half, so the tested points
-were not used to fit the intensity.
+simulations with the **fitted** intensity — following Artis, Choiruddin, Coeurjolly
+& Letue (arXiv:2512.23772). The null process follows the data (`ENV_NULL <-
+"process"`): Poisson, Thomas or LGCP with the true clustering parameters; the
+reference "truth" is then the marginal intensity rho. The tested points are the
+validation points of CV fold 1 and the intensity is that of the model fitted to the
+fold-1 training points, so the tested points were not used to fit it.
 
 ### Not ready yet
 
@@ -148,8 +173,11 @@ R/
   simulation/
     run_simulation_r1.R   R1 driver: chunked, resumable, both modes
     r1_config.R           model grid (MODEL_SETS), data, seeding
-    thinning_sim.R        thinned hold-out evaluation
-    sim_worker.R          one pipeline job (full, then thinned)
+    thinning_sim.R        thinned hold-out evaluation (old) and fit_on_training()
+    cronie_cv.R           Cronie et al. thinning CV (K = 2)
+    eval_grid.R           pixel grid, saved lambda-hat, MIAE, importance
+    recompute_metrics.R   metrics from the saved lambda-hat, no refit
+    sim_worker.R          one pipeline job (full, then CV)
     timing_pass.R         serial timing pass
     aggregate_r1.R        Excel summaries
     lgbpp_env.R           Python connection, run_info stamp
@@ -157,6 +185,7 @@ R/
     wrapper_spp.R         fit + evaluate one model (backward compatible)
     run_simulation_spp.R  original runner (unchanged, provenance)
   diagnostics/envelopes.R ERL envelopes (planar and network)
+  diagnostics/plot_envelope_from_csv.R  redraw any envelope from its saved curves
   application/
     accident_data.R       accident data loader
     validate.R            spatial-block and thinning validation

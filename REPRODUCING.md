@@ -176,9 +176,9 @@ private repository.
 
 With `TASK <- "all"` (the default) one Background Job runs the whole planar study
 phase by phase and shows its progress: serial timing pass -> simulation (each job
-does its full-data replications, then the thinned ones) -> held-out envelopes ->
+does its full-data replications, then the Cronie CV) -> envelopes on CV fold 1 ->
 Excel summaries. Worker logs are in `logs/p_*.log`. Each phase can be switched
-off (`RUN_TIMING`, `RUN_FULL`, `RUN_THINNED`, `RUN_ENVELOPES`); re-sourcing
+off (`RUN_TIMING`, `RUN_FULL`, `RUN_CV`, `RUN_THINNED`, `RUN_ENVELOPES`); re-sourcing
 resumes the simulation. Results: `OUT/<process>/FINAL_SUMMARY_R1_<process>.xlsx`,
 `OUT_timing/...` (timing pass) and `OUT_envelopes/<process>/<form>/`.
 
@@ -189,9 +189,51 @@ the stamp names a commit rather than "uncommitted changes".
 `renv.lock` is generated from the reference machine by `setup/make_lockfile.R`;
 `environment.yml` is the exact `conda env export` of the reference `lgbm-env`.
 
-### Thinning hold-out in the simulation
+### Cross-validation in the simulation (Dec 2026; replaces the thinning hold-out)
 
-`THINNING <- TRUE` in `run_r1.R` (or `--thinning=TRUE --thin-p=0.5` on the command
+`RUN_CV <- TRUE` (or `--mode=cv` on the command line) runs the thinning CV of Cronie
+et al. (2024), re-implemented from `github.com/akmalabbad/NNPP`, `MLGCP/cronie_cv_core.R`:
+
+- splits: Multinomial, K = 2. Point labels `sample.int(K, n, replace = TRUE)` under
+  seed `cronie_seed(123, i, 1, 2, 0)` = `(123 + i*1000003 + 10007 + 2*1009) %% 2147483646 + 1`
+  in a fixed RNG kind (Mersenne-Twister / Inversion / Rejection), the caller's RNG
+  restored afterwards; i is the replication. Saved to `<form>/cv_splits/split_<i>.rds`
+  with the pattern's signature and refused if either differs.
+- fold k: fit on the points with label != k (loss-specific quadrature, as for the
+  full pattern), validate on label == k (p = 1/K).
+- error: e_gamma = sum over validation points of x^(-gamma) - sum over grid cells of
+  vol * x^(1-gamma), x = p/(1-p) * rho-hat; gamma = 0.5, 1. The grid is the 101 x 201
+  pixel grid; its volumes add up to the window area (checked).
+- losses over folds: L1 = mean |e|, L2 = mean e^2, L3 = (mean e)^2 (L1^2 <= L2 and
+  L3 <= L2 checked). Also the held-out Poisson log-likelihood of each fold on the
+  grid, and observed vs expected validation counts.
+
+Rows go to `run_<i>_<sets>_cv.csv`, folds to `<form>/cv/by_fold_<i>_<sets>.csv`; the
+aggregator writes `cv_by_fold.csv`, `cv_by_replication.csv`, `cv_summary.csv` and a
+`CV_summary` sheet. Code: `R/simulation/cronie_cv.R`.
+
+### Saved fitted intensities, MIAE, importance
+
+Every fit (full data; each CV fold) is predicted on the pixel grid and saved as
+`<form>/lambda_hat/run_<i>_<sets>_<full|cv>.rds` (log scale x 1e4 as integers, xz).
+Patterns and true intensities are not saved: `simulate_replication()` regenerates
+them from the seed. `R/simulation/recompute_metrics.R --check` recomputes MIAE,
+pixel MISE, predicted counts and the CV errors from these files, without Python, and
+compares them with what the run wrote.
+
+The full-data rows carry `MIAE (Lambda)`, `MIAE (rho)`, `MISE pixel (Lambda)`,
+`MISE pixel (rho)` (and `Scaled ...` versions, intensity / 500^2): Lambda is the
+realised intensity `sim$intensity`, rho the marginal `sim$base_intensity` (equal for
+Poisson). The paper's smoothed MISE (`Scaled MISE`) is unchanged.
+
+Feature importance of every full-data fit goes to
+`<form>/rows/importance_<i>_<sets>.csv`: split count (XGBoost `weight`, LightGBM
+`split`, as in the manuscript's figures) and gain (XGBoost `total_gain`, LightGBM
+`gain`), with the covariate names. It is written whatever `--save-outputs` says.
+
+### Thinning hold-out in the simulation (old, 12-13 Dec run)
+
+`RUN_THINNED <- TRUE` in `run_r1.R` (or `--mode=thin --thin-p=0.5` on the command
 line) thins each replication once (seed `i + 1e6`), fits the training part with the
 loss-specific quadrature, and scores the held-out part: held-out Poisson
 log-likelihood on one shared quadrature per replication (multiplier `(1-p)/p`),
@@ -205,10 +247,17 @@ Rows go to `run_<i>_<sets>_thin.csv`; the aggregator reports `mode = full` and
 (arXiv:2512.23772, Sec. 4.2): recentred L~(r) = L(r) - r (K~ on the network), 95%
 global envelope with the extreme rank length criterion (Myllymaki et al. 2017,
 package GET), 199 simulations, distances outside the envelope reported. The null
-intensity is the fitted LightGBMPP / XGBoostPP intensity. By default
-(`ENV_HOLDOUT <- TRUE`) the model is fitted to a `THIN_P` training half and the
-envelope is built for the held-out half with intensity (1-p)/p * lambda-hat, so the
-tested points were not used to fit lambda-hat (no plug-in bias). The planar
+intensity is the fitted LightGBMPP / XGBoostPP intensity. The null process follows
+the data (`ENV_NULL <- "process"`, `--null=process`): rpoispp, rThomas or rLGCP with
+the clustering parameters of `simulate_processes.R`; the "truth" row then uses the
+marginal intensity rho. `--null=poisson` gives the Poisson null of the 12 Dec run.
+By default (`ENV_HOLDOUT <- TRUE`, `ENV_SPLIT <- "cv"`) the tested pattern is the
+validation half of CV fold 1 and the intensity is the fold-1 fit, p/(1-p) *
+lambda-hat = lambda-hat for K = 2, read from the saved grids (no refit), so the
+tested points were not used to fit lambda-hat (no plug-in bias). `ENV_SPLIT <-
+"thin"` restores the old `THIN_P` thinning. The curves of every replication go to
+`curves_<mode>_<start>_<end>.csv.gz`; PNGs only for the first 10 replications of a
+chunk; `R/diagnostics/plot_envelope_from_csv.R` draws any other. The planar
 window is the rectangle the simulation mask represents; every simulated pattern
 uses that same window (23x faster than the mask for Thomas). About 1.5 min per
 replication for the true intensity plus the four core models.

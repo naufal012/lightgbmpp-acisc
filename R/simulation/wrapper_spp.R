@@ -19,12 +19,17 @@
 #'   always written.
 #' @param save_lambda_hat If TRUE and `cov_images` is given, save the pixel-centre
 #'   fitted intensity as `lambda_hat_pixel.rds` (used by R/diagnostics/envelopes.R).
+#' @param eval_grid,grid_truth Optional (R1, Dec 2026): the evaluation grid of
+#'   build_eval_grid() and truth_on_grid() for it. If given, the fit is predicted on
+#'   the grid, MIAE / pixel MISE vs Lambda and rho are appended, and the log
+#'   intensities are returned as attribute "log_grid".
 #' model_type "rf" fits the spatial random forest of Biscio et al. (spforest).
 
 run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_points,
                          base_output_dir, run_number, base_params, analysis_type = "fixed",
                          scale_factor = scale_factor, cov_images = NULL,
-                         save_outputs = TRUE, save_lambda_hat = FALSE, pixel_mise = FALSE) {
+                         save_outputs = TRUE, save_lambda_hat = FALSE, pixel_mise = FALSE,
+                         eval_grid = NULL, grid_truth = NULL) {
 
   # --- 1. Setup Awal ---
   start_time <- Sys.time()
@@ -194,6 +199,19 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
     Value = c(signif(mise_pixel, 6), signif(mise_pixel_scaled, 6),
               round(as.numeric(fit_time, units = "mins"), 4), signif(F_prime, 6))
   ))
+  # R1 (Dec 2026): fitted intensity on the evaluation grid (eval_grid.R), MIAE and
+  # pixel MISE against Lambda and rho, and feature importance. Returned as
+  # attributes "log_grid" and "importance"; the driver saves them. Importance no
+  # longer depends on save_outputs (the 12-13 Dec run lost it that way).
+  if (!is.null(eval_grid)) {
+    log_grid <- predict_log_intensity(eval_grid)
+    results_summary <- rbind(results_summary,
+                             grid_metric_rows(log_grid, grid_truth, eval_grid$vol, scale_factor))
+    attr(results_summary, "log_grid") <- log_grid
+  }
+  if (model_type %in% c("lgb", "xgb"))
+    attr(results_summary, "importance") <- booster_importance(model_type, final_model, features_cols)
+
   wb <- createWorkbook(); addWorksheet(wb, "Summary"); writeData(wb, "Summary", results_summary)
   saveWorkbook(wb, file.path(output_folder, "summary_results.xlsx"), overwrite = TRUE)
 

@@ -7,7 +7,7 @@
 #
 # TASK = "all" runs the whole planar study as ONE Background Job that shows the
 # progress of each phase; the computing happens in worker processes (logs/p_*.log):
-#   timing pass (serial)  ->  simulation (full-data + thinned)  ->  envelopes
+#   timing pass (serial)  ->  simulation (full-data + Cronie CV, K = 2)  ->  envelopes
 #   ->  Excel summaries.
 # Re-sourcing with the same settings RESUMES the simulation: finished
 # replications are skipped. Every output folder gets a run_info_*.txt describing
@@ -17,7 +17,7 @@
 TASK <- "all"
 #   "all"         everything below, phase by phase (recommended)
 #   "check"       5-minute arrival check: one replication vs the reference numbers
-#   "simulation"  only the simulation (mode set by THINNING)
+#   "simulation"  only the simulation (mode set by SIM_MODE)
 #   "timing"      only the serial timing pass (run with nothing else on the machine)
 #   "envelopes"   only the envelopes
 #   "aggregate"   only the Excel summaries
@@ -26,8 +26,9 @@ TASK <- "all"
 # Phases of TASK = "all"
 RUN_TIMING    <- TRUE    # serial timing pass first (fit times for the paper)
 RUN_FULL      <- TRUE    # simulation fitted to all points (Tables 1-3 design)
-RUN_THINNED   <- TRUE    # simulation with thinning hold-out
-RUN_ENVELOPES <- TRUE    # held-out ERL envelopes
+RUN_CV        <- TRUE    # Cronie et al. thinning CV, Multinomial K = 2 (replaces thinning)
+RUN_THINNED   <- FALSE   # old single p = 0.5 thinning hold-out (12-13 Dec run; kept for provenance)
+RUN_ENVELOPES <- TRUE    # ERL envelopes on CV fold 1 (needs RUN_CV, or its saved grids)
 
 # Simulation
 PROCESSES <- c("Poisson", "Thomas", "LGCP")
@@ -39,8 +40,8 @@ CHUNKS_PER_PROCESS <- 5                  # parallel jobs = 3 processes x this (5
 TIMING_RUNS <- 1:30                      # replications in the serial timing pass
 OUT <- "results/r1"                      # simulation results; envelopes go to OUT_envelopes,
                                          # timing pass to OUT_timing
-THIN_P     <- 0.5                        # retention probability of the thinning
-THINNING   <- FALSE                      # only for TASK = "simulation": TRUE = thinned mode
+THIN_P     <- 0.5                        # retention probability of the old thinning (RUN_THINNED)
+SIM_MODE   <- "full"                     # only for TASK = "simulation": "full", "cv" or "thin"
 PIXEL_MISE <- FALSE                      # also report pixel-centre MISE (slower)
 
 # Envelopes
@@ -48,7 +49,11 @@ ENV_FORMS  <- c("linear", "complex", "complex_sparse")
 ENV_RUNS   <- 1:50                       # replications with an envelope test
 ENV_NSIM   <- 199L                       # simulations per envelope
 ENV_CHUNKS <- 1                          # jobs per (process, form): 3 x 3 x this
-ENV_HOLDOUT <- TRUE                      # fit on a THIN_P half, test the held-out half
+ENV_HOLDOUT <- TRUE                      # test points not used for the fit (FALSE: full pattern)
+ENV_SPLIT   <- "cv"                      # "cv": fold-1 fit, fold-1 validation points
+                                         # (saved grids of OUT); "thin": old THIN_P thinning
+ENV_NULL    <- "process"                 # "process": null = data's process (Poisson /
+                                         # Thomas / LGCP), truth = rho; "poisson": rpoispp
 ENV_NETWORK <- FALSE                     # road-network envelope (too slow; off)
 
 # Validate (road accidents)
@@ -87,29 +92,32 @@ sim_args <- function(p, ch) c(paste0("--process=", p), paste0("--start=", min(ch
 env_args <- function(p, f, ch) c("--what=simulation", paste0("--process=", p), paste0("--form=", f),
                                  paste0("--start=", min(ch)), paste0("--end=", max(ch)),
                                  paste0("--nsim=", ENV_NSIM), paste0("--holdout=", ENV_HOLDOUT),
+                                 paste0("--split=", ENV_SPLIT), paste0("--null=", ENV_NULL),
+                                 paste0("--sim-out=", OUT),
                                  paste0("--thin-p=", THIN_P), paste0("--out=", OUT, "_envelopes"))
 
 switch(TASK,
   all = launch("pipeline", "R/pipeline.R", settings = list(
     processes = PROCESSES, forms = FORMS, runs = RUNS, sets = SETS, chunks = CHUNKS_PER_PROCESS,
     out = OUT, thin_p = THIN_P, pixel_mise = PIXEL_MISE,
-    run_timing = RUN_TIMING, timing_runs = TIMING_RUNS, run_full = RUN_FULL, run_thinned = RUN_THINNED,
+    run_timing = RUN_TIMING, timing_runs = TIMING_RUNS, run_full = RUN_FULL, run_cv = RUN_CV,
+    run_thinned = RUN_THINNED,
     run_envelopes = RUN_ENVELOPES, env_forms = ENV_FORMS, env_runs = ENV_RUNS, env_nsim = ENV_NSIM,
-    env_chunks = ENV_CHUNKS, env_holdout = ENV_HOLDOUT)),
+    env_chunks = ENV_CHUNKS, env_holdout = ENV_HOLDOUT, env_split = ENV_SPLIT, env_null = ENV_NULL)),
 
   check = launch("check", "setup/check_reference.R"),
 
   simulation = for (p in PROCESSES) for (ch in chunks(RUNS, CHUNKS_PER_PROCESS))
-    launch(sprintf("sim_%s_%d-%d%s", p, min(ch), max(ch), if (THINNING) "_thin" else ""),
+    launch(sprintf("sim_%s_%d-%d_%s", p, min(ch), max(ch), SIM_MODE),
            "R/simulation/run_simulation_r1.R",
-           c(sim_args(p, ch), paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P),
+           c(sim_args(p, ch), paste0("--mode=", SIM_MODE), paste0("--thin-p=", THIN_P),
              paste0("--pixel-mise=", PIXEL_MISE))),
 
   timing = launch("timing", "R/simulation/timing_pass.R",
                   c(paste0("--processes=", csv(PROCESSES)), paste0("--start=", min(TIMING_RUNS)),
                     paste0("--end=", max(TIMING_RUNS)), paste0("--sets=", csv(SETS)),
                     paste0("--forms=", csv(FORMS)), paste0("--out=", OUT, "_timing"),
-                    paste0("--thinning=", THINNING), paste0("--thin-p=", THIN_P),
+                    paste0("--mode=full"),
                     paste0("--pixel-mise=", PIXEL_MISE))),
 
   envelopes = {
