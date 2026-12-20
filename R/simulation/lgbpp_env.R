@@ -15,13 +15,35 @@ connect_python <- function(repo = getwd()) {
   }
   reticulate::source_python(file.path(repo, "python/lgbpp.py"), envir = globalenv())
   reticulate::source_python(file.path(repo, "python/xgbpp.py"), envir = globalenv())
+  reticulate::py_run_string(sprintf("LOGISTIC_DELTA = '%s'", logistic_delta_mode()))
   assign("xgb", reticulate::import("xgboost"),  envir = globalenv())
   assign("lgb", reticulate::import("lightgbm"), envir = globalenv())
   assign("pd",  reticulate::import("pandas"),   envir = globalenv())
   cfg <- reticulate::py_config()
-  cat(sprintf("--- Python %s | lightgbm %s | xgboost %s ---\n", cfg$version,
-              get("lgb", globalenv())$`__version__`, get("xgb", globalenv())$`__version__`))
+  cat(sprintf("--- Python %s | lightgbm %s | xgboost %s | logistic delta: %s ---\n", cfg$version,
+              get("lgb", globalenv())$`__version__`, get("xgb", globalenv())$`__version__`,
+              logistic_delta_mode()))
   invisible(cfg)
+}
+
+#' delta of the logistic losses (python/lgbpp.py, xgbpp.py), read from option
+#' lgbpp.logistic_delta or environment variable LGBPP_LOGISTIC_DELTA:
+#'   "dummy"   n_dummy / sum(vol): the dummy intensity, as Baddeley et al. (2014)
+#'             require (default from 20 Dec 2026);
+#'   "inv_vol" 1 / vol: the code behind the published tables. With quadscheme.logi
+#'             this is (n_data + n_dummy)/|W| and inflates the fitted intensity by
+#'             about (n_data + n_dummy)/n_dummy.
+#' Set it before connect_python(); R and Python then use the same value.
+logistic_delta_mode <- function() {
+  m <- getOption("lgbpp.logistic_delta", Sys.getenv("LGBPP_LOGISTIC_DELTA", "dummy"))
+  if (!m %in% c("dummy", "inv_vol")) stop("logistic delta must be 'dummy' or 'inv_vol', not '", m, "'")
+  m
+}
+
+#' delta at every row of a quadrature (vol = weights, is_dummy = dummy rows).
+logistic_delta <- function(vol, is_dummy, mode = logistic_delta_mode()) {
+  if (mode == "inv_vol") return(1 / pmax(vol, 1e-9))
+  rep(sum(is_dummy) / sum(vol), length(vol))
 }
 
 #' Arguments for the R1 scripts: R1_ARGS (set by run_r1.R for RStudio Background
@@ -52,6 +74,7 @@ write_run_info <- function(dir, repo = getwd(), args = r1_args()) {
             if (length(dirty)) "  (UNCOMMITTED CHANGES in tracked files)" else ""),
     sprintf("git branch:  %s", paste(git("rev-parse", "--abbrev-ref", "HEAD"), collapse = "")),
     sprintf("arguments:   %s", paste(args, collapse = " ")),
+    sprintf("logistic delta: %s", logistic_delta_mode()),
     sprintf("threads:     OMP_NUM_THREADS=%s MKL_NUM_THREADS=%s", Sys.getenv("OMP_NUM_THREADS", "unset"),
             Sys.getenv("MKL_NUM_THREADS", "unset")),
     sprintf("R:           %s", R.version.string),

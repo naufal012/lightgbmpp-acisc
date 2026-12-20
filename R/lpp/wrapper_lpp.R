@@ -46,7 +46,7 @@ run_analysis_LPP <- function(L, model_type, loss_type, sim_data, sim_intensity_l
     X_matrix <- as.matrix(X)
     all_preds <- if (model_type == "xgb") final_model$predict(xgb$DMatrix(X_matrix)) else final_model$predict(X_matrix)
     
-    delta <- 1/vol
+    delta <- logistic_delta(vol, y != 1)
     # log_likelihood <- sum(all_preds[y == 1]) - sum(exp(all_preds) * vol)
     left_scaled_log_likelihood <- sum(all_preds[y == 1] - log((sf)^2))
     right_scaled_log_likelihood <- sum(exp(all_preds) * vol)

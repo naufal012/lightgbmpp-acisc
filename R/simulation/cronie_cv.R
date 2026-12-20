@@ -33,9 +33,10 @@
 #   logistic  sum_{X_v} log(lambda-hat / (lambda-hat + delta))
 #             + sum_{u in D} log(delta(u) / (lambda-hat(u) + delta(u)))
 #             with D the dummy points of the model's OWN training quadrature of fold k
-#             (pois: Poisson scheme; logi_nd2: logistic scheme) and delta = 1/w, the
-#             value the logistic loss uses in training (python/lgbpp.py, xgbpp.py). At a
-#             validation point delta is that of its nearest dummy. Comparable only
+#             (pois: Poisson scheme; logi_nd2: logistic scheme) and delta the value the
+#             logistic loss uses in training (logistic_delta(): the dummy intensity, or
+#             1/w under the old "inv_vol" setting). At a validation point delta is that
+#             of its nearest dummy (the same constant under "dummy"). Comparable only
 #             between models with the same quadrature scheme (same loss). Kept as a
 #             reserve metric (user, 20 Dec 2026).
 # The logistic scheme's dummies are random (stratified); each fold's training
@@ -135,14 +136,15 @@ fit_cv_fold <- function(m, sim, cvs, k, cov_images, i, config = CV_CONFIG) {
 cv_fold_dummies <- function(sim, cvs, k, disc, cov_images, i, config = CV_CONFIG) {
   split <- cv_fold_split(sim, cvs, k)
   tq <- cronie_with_seed(cv_quad_seed(i, k, config), build_sim_quad(split$train, disc, cov_images, num_sim_points))
+  tq$delta <- logistic_delta(tq$vol, tq$label == 0)
   tq[tq$label == 0, ]
 }
 
 #' Held-out logistic log-likelihood (see header). lam_val, lam_dummy: lambda-hat at
-#' the validation points and at the dummies; w_dummy: quadrature weights of the
-#' dummies; nn: index of each validation point's nearest dummy.
-heldout_logistic_loglik <- function(lam_val, lam_dummy, w_dummy, nn) {
-  d_dum <- 1 / w_dummy; d_val <- d_dum[nn]
+#' the validation points and at the dummies; d_dum: delta at the dummies; nn: index
+#' of each validation point's nearest dummy.
+heldout_logistic_loglik <- function(lam_val, lam_dummy, d_dum, nn) {
+  d_val <- d_dum[nn]
   sum(log(lam_val / (lam_val + d_val))) + sum(log(d_dum / (lam_dummy + d_dum)))
 }
 
@@ -168,10 +170,10 @@ run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG
       mult <- cvs$p / (1 - cvs$p)
       expd <- mult * sum(rho_grid * grid$vol)
       ll <- sum(log(mult * rho_val)) - expd
-      dum <- fit$tq[fit$tq$label == -1, ]
+      dum <- fit$tq; dum$delta <- logistic_delta(dum$vol, dum$label == -1); dum <- dum[dum$label == -1, ]
       n_dum <- nrow(dum)
       nn <- nncross(split$test, ppp(dum$x, dum$y, window = Window(split$test), check = FALSE), what = "which")
-      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * exp(fit$logpred(dum)), dum$vol, nn)
+      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * exp(fit$logpred(dum)), dum$delta, nn)
     }, error = function(e) { status <<- "failure"; detail <<- conditionMessage(e) })
     rows[[k]] <- data.frame(run = i, model_id = m$id, fold = k, K = cvs$K, p_val = cvs$p,
                             gamma = config$gamma, n_train = npoints(split$train),

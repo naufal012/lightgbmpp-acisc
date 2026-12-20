@@ -76,7 +76,7 @@ for (i in runs) {
       if (is.null(dummies[[key]])) dummies[[key]] <- cv_fold_dummies(sim, cvs, k, disc_of[[id]], cov_images, i)
       dum <- dummies[[key]]
       dpp <- ppp(dum$x, dum$y, window = Window(Xv), check = FALSE)
-      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * at_points(rho_grid, dpp), dum$vol,
+      ll_logi <- heldout_logistic_loglik(mult * rho_val, mult * at_points(rho_grid, dpp), dum$delta,
                                          nncross(Xv, dpp, what = "which"))
       cv_rows[[length(cv_rows) + 1]] <- data.frame(
         run = i, model_id = id, fold = k, gamma = CV_CONFIG$gamma,

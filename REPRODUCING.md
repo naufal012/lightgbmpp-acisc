@@ -127,6 +127,30 @@ behaviour):
 - `python/lgbpp.py`: `weighted_logistic` no longer raises in `lgbpp_py` (the metric
   dispatch only accepted `logistic`); `tune_lgbpp` accepts the weighted losses.
 
+**Not backward compatible: delta of the logistic losses (20 Dec 2026).** The
+logistic likelihood of Baddeley et al. (2014) uses delta = the intensity of the
+dummy points. `python/lgbpp.py` and `xgbpp.py` used delta = 1/w (w = quadrature
+weight). With `quadscheme.logi` every weight is |W| / (n_data + n_dummy), so 1/w =
+(n_data + n_dummy)/|W| and the fitted intensity is pushed up by about
+(n_data + n_dummy)/n_dummy. Test (Poisson and Thomas, linear form, runs 1-3, the
+fixed hyperparameters): with the old delta the logistic fits put 1.3-1.7x the
+observed count on the pixel grid; with delta = n_dummy / sum(w) they put 0.72-0.84x,
+close to the Poisson-loss fits (0.87x; both under-converged at 2000 rounds with
+learning rate 0.001). MIAE roughly halves for LightGBMPP-Logistic. The default is
+now the dummy intensity, in Python (objectives, metric, tuning) and in R (in-sample
+and held-out logistic log-likelihoods, `logistic_delta()` in
+`R/simulation/lgbpp_env.R`). To reproduce the published logistic numbers set the
+old behaviour before starting R:
+
+```
+LGBPP_LOGISTIC_DELTA=inv_vol      # environment variable, or
+options(lgbpp.logistic_delta = "inv_vol")   # in R, before connect_python()
+```
+
+(checked: `inv_vol` reproduces the earlier rows exactly). `run_info_*.txt` records
+the setting. The 7 Mar / 12 Jul scripts source the Python files directly and get
+the new default too; set `LOGISTIC_DELTA = 'inv_vol'` in Python for them.
+
 Example: one chunk, then aggregate.
 
 ```
@@ -208,8 +232,8 @@ et al. (2024), re-implemented from `github.com/akmalabbad/NNPP`, `MLGCP/cronie_c
   L3 <= L2 checked). Also the held-out Poisson log-likelihood of each fold on the
   grid (comparable across losses), and observed vs expected validation counts.
 - held-out logistic log-likelihood (reserve metric): validation points plus the
-  dummies of the model's own training quadrature of that fold, delta = 1/w as in the
-  logistic loss; comparable only within one quadrature scheme. Each fold's
+  dummies of the model's own training quadrature of that fold, delta as in the
+  logistic loss (`logistic_delta()`); comparable only within one quadrature scheme. Each fold's
   quadrature is built under seed `cronie_seed(123, i, 1, 3, k)`, so
   `recompute_metrics.R` rebuilds the same dummies.
 

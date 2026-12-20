@@ -81,7 +81,7 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
     fit_time <- Sys.time() - fit_start
     # Hitung metrik secara manual
     all_preds <- predict_log_intensity(sim_data)
-    delta <- 1/vol
+    delta <- logistic_delta(vol, y != 1)
     log_likelihood <- sum(all_preds[y == 1]) - sum(exp(all_preds) * vol)
     left_scaled_log_likelihood <- sum(all_preds[y == 1] - log((scale_factor)^2))
     right_scaled_log_likelihood <- sum(exp(all_preds) * vol)
@@ -169,7 +169,7 @@ run_analysis <- function(model_type, loss_type, sim_data, sim_intensity, sim_poi
   #true_logistic_log_likelihood <- sum(loglik_events_part) + sum(loglik_dummy_part)
   
   true_rho_all <- sim_intensity[ppp(sim_data$x, sim_data$y, window = Window(sim_points))]
-  delta <- 1 / sim_data$vol
+  delta <- logistic_delta(sim_data$vol, y != 1)
   vol <- sim_data$vol
   
   left_true_logistic_log_likelihood <- sum(log(true_rho_all[y == 1] / (delta[y == 1] + true_rho_all[y == 1])))

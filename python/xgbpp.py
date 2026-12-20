@@ -11,6 +11,37 @@ import optuna
 # BAGIAN 1: FUNGSI-FUNGSI OBJECTIVE & METRIC UNTUK XGBOOST
 # =============================================================
 
+# -----------------------------------------------------------------------------
+# delta of the logistic losses (R1, Dec 2026)
+# -----------------------------------------------------------------------------
+# Baddeley et al. (2014): with dummy points of intensity rho_D, P(point is data) =
+# lambda / (lambda + rho_D), so delta must be the DUMMY INTENSITY, n_dummy / |W|.
+# The 7 Mar / 12 Jul code used delta = 1/w (w = quadrature weight). With
+# quadscheme.logi every point has w = |W| / (n_data + n_dummy), so 1/w =
+# (n_data + n_dummy)/|W| and the fitted intensity is inflated by
+# (n_data + n_dummy)/n_dummy (about 1.5 in the simulations). The quadrature weights
+# sum to |W|, so n_dummy / sum(w) is the dummy intensity.
+#   "dummy"   n_dummy / sum(vol)   (default, correct)
+#   "inv_vol" 1 / vol              (old behaviour; reproduces the published tables)
+LOGISTIC_DELTA = "dummy"
+
+def logistic_delta_pair(vol_event, vol_dummy, mode=None):
+    """delta at the events and at the dummies, from their quadrature weights."""
+    vol = np.concatenate([np.asarray(vol_event, float), np.asarray(vol_dummy, float)]); n = len(vol_event)
+    dp, dn, _ = logistic_deltas(vol, np.arange(n), np.arange(n, len(vol)), mode)
+    return dp, dn
+
+def logistic_deltas(vol_vec, pos_idx, neg_idx, mode=None):
+    """delta at the data points, at the dummies and at every row."""
+    mode = LOGISTIC_DELTA if mode is None else mode
+    safe = vol_vec.copy(); safe[safe == 0] = 1e-9
+    if mode == "inv_vol":
+        return 1.0 / safe[pos_idx], 1.0 / safe[neg_idx], 1.0 / safe
+    if mode == "dummy":
+        d = len(neg_idx) / np.sum(vol_vec)
+        return np.full(len(pos_idx), d), np.full(len(neg_idx), d), np.full(len(vol_vec), d)
+    raise ValueError(f"LOGISTIC_DELTA '{mode}' tidak dikenali.")
+
 def make_poisson_obj_xgb(vol_vec):
     def poisson_obj(preds, dtrain):
         preds = np.clip(preds, -50, 50)
@@ -60,7 +91,7 @@ def make_poisson_metric_xgb(vol_vec):
         return 'poisson_err', (np.sum(err) + corrections) / 1e6
     return poisson_metric
 
-def make_logistic_obj_xgb(vol_vec, hess_min=1e-6):
+def make_logistic_obj_xgb(vol_vec, hess_min=1e-6, delta_mode=None):
     def logistic_obj(preds, dtrain):
         preds = np.clip(preds, -50, 50)
         label = dtrain.get_label()
@@ -75,8 +106,7 @@ def make_logistic_obj_xgb(vol_vec, hess_min=1e-6):
         safe_vol_vec_pos[safe_vol_vec_pos == 0] = 1e-9
         safe_vol_vec = vol_vec.copy()
         safe_vol_vec[safe_vol_vec == 0] = 1e-9
-        #delta = len(neg_idx)/np.sum(vol_vec); delta_pos = delta; delta_neg = delta
-        delta_pos = 1.0/safe_vol_vec_pos; delta_neg = 1.0/safe_vol_vec_neg; delta = 1.0/safe_vol_vec
+        delta_pos, delta_neg, delta = logistic_deltas(vol_vec, pos_idx, neg_idx, delta_mode)
         exp_preds_pos = np.exp(preds[pos_idx]); exp_preds_neg = np.exp(preds[neg_idx])
 
         #weight = (np.exp(preds) + delta) / (delta)
@@ -93,7 +123,7 @@ def make_logistic_obj_xgb(vol_vec, hess_min=1e-6):
         return grad, hess
     return logistic_obj
 
-def make_weighted_logistic_obj_xgb(vol_vec, F_prime_val, hess_min=1e-6):
+def make_weighted_logistic_obj_xgb(vol_vec, F_prime_val, hess_min=1e-6, delta_mode=None):
     def weighted_logistic_obj(preds, dtrain):
         preds = np.clip(preds, -50, 50)
         label = dtrain.get_label()
@@ -108,7 +138,7 @@ def make_weighted_logistic_obj_xgb(vol_vec, F_prime_val, hess_min=1e-6):
         safe_vol_vec_pos[safe_vol_vec_pos == 0] = 1e-9
         safe_vol_vec = vol_vec.copy()
         safe_vol_vec[safe_vol_vec == 0] = 1e-9
-        delta_pos = 1.0/safe_vol_vec_pos; delta_neg = 1.0/safe_vol_vec_neg; delta = 1.0/safe_vol_vec
+        delta_pos, delta_neg, delta = logistic_deltas(vol_vec, pos_idx, neg_idx, delta_mode)
         exp_preds_pos = np.exp(preds[pos_idx]); exp_preds_neg = np.exp(preds[neg_idx])
 
         weight = (np.exp(preds) + delta) / (delta * (1 + np.exp(preds) * F_prime_val))
@@ -124,7 +154,7 @@ def make_weighted_logistic_obj_xgb(vol_vec, F_prime_val, hess_min=1e-6):
         return grad, hess
     return weighted_logistic_obj
 
-def make_logistic_metric_xgb(vol_vec,F_prime_val):
+def make_logistic_metric_xgb(vol_vec,F_prime_val, delta_mode=None):
     def logistic_metric(preds, dtrain):
         preds = np.clip(preds, -50, 50)
         labels = dtrain.get_label()
@@ -137,7 +167,7 @@ def make_logistic_metric_xgb(vol_vec,F_prime_val):
         safe_vol_vec_pos[safe_vol_vec_pos == 0] = 1e-9
         safe_vol_vec = vol_vec.copy()
         safe_vol_vec[safe_vol_vec == 0] = 1e-9
-        delta_pos = 1.0/safe_vol_vec_pos; delta_neg = 1.0 / safe_vol_vec_neg; delta = 1/safe_vol_vec
+        delta_pos, delta_neg, delta = logistic_deltas(vol_vec, event_idx, dummy_idx, delta_mode)
 
         weight = np.ones_like(labels)
         #weight = (np.exp(preds) + delta) / (delta * (1 + np.exp(preds) * F_prime_val))
@@ -248,8 +278,7 @@ def tune_xgbpp(X_df, y_series, vol_series, loss, F_prime=1.0, n_trials=100, cons
             rho_event = np.exp(y_pred_event)
             rho_dummy = np.exp(y_pred_dummy)
 
-            delta_dummy = 1 / vol_dummy
-            delta_event = 1 / vol_event
+            delta_event, delta_dummy = logistic_delta_pair(vol_event, vol_dummy)
 
             # LEFT (event likelihood part)
             left_val = np.sum(
@@ -388,8 +417,7 @@ def tune_xgbpp(X_df, y_series, vol_series, loss, F_prime=1.0, n_trials=100, cons
         y_pred_event_final = all_preds_final[event_mask]
         rho_event_final = np.exp(y_pred_event_final)
         rho_dummy_final = np.exp(y_pred_dummy_final)
-        delta_event = 1/vol_event
-        delta_dummy = 1/vol_dummy
+        delta_event, delta_dummy = logistic_delta_pair(vol_event, vol_dummy)
         prob_event_event = rho_event_final / (rho_event_final + delta_event)
         prob_event_dummy = rho_dummy_final / (rho_dummy_final + delta_dummy)
         final_num_events = np.sum(prob_event_event) + np.sum(prob_event_dummy)
