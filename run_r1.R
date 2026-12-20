@@ -35,11 +35,13 @@ PROCESSES <- c("Poisson", "Thomas", "LGCP")
 FORMS     <- c("linear", "complex", "complex_sparse")
 RUNS      <- 1:250                       # replications; seed of replication i is i
 SETS      <- c("core", "baselines")      # + "ablation"; "rf" needs spforest (untested)
-CHUNKS_PER_PROCESS <- 5                  # parallel jobs = 3 processes x this (5 -> 15 jobs).
-                                         # Keep <= physical cores - 1, and ~1.5 GB RAM per job.
+CHUNKS_PER_PROCESS <- 2                  # parallel jobs = 3 processes x this (2 -> 6 jobs, HoDS:
+                                         # 8 cores, 16 GB). Keep <= physical cores - 1, ~1.5 GB RAM per job.
 TIMING_RUNS <- 1:30                      # replications in the serial timing pass
-OUT <- "results/r1"                      # simulation results; envelopes go to OUT_envelopes,
-                                         # timing pass to OUT_timing
+OUT <- "results/r1cv"                    # simulation results; envelopes go to OUT_envelopes,
+                                         # timing pass to OUT_timing. NOT "results/r1": that holds
+                                         # the 12-13 Dec run (old logistic delta, no importance,
+                                         # no grids) and finished replications are SKIPPED.
 THIN_P     <- 0.5                        # retention probability of the old thinning (RUN_THINNED)
 SIM_MODE   <- "full"                     # only for TASK = "simulation": "full", "cv" or "thin"
 PIXEL_MISE <- FALSE                      # also report pixel-centre MISE (slower)

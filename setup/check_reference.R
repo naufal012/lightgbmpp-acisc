@@ -10,6 +10,9 @@
 # the new machine must not be mixed with numbers from another one.
 #   Rscript setup/check_reference.R
 REPO <- normalizePath(getwd(), winslash = "/")
+# The reference was made before the logistic-delta fix (28453df, 20 Dec 2026): compare
+# with the old delta, which reproduces it exactly. The R1 runs use the new default.
+options(lgbpp.logistic_delta = "inv_vol")
 out <- "results/r1_check"
 unlink(file.path(REPO, out), recursive = TRUE)
 assign("R1_ARGS", c("--process=Poisson", "--start=1", "--end=1", "--forms=complex_sparse",
@@ -17,7 +20,7 @@ assign("R1_ARGS", c("--process=Poisson", "--start=1", "--end=1", "--forms=comple
 source(file.path(REPO, "R/simulation/run_simulation_r1.R"))
 
 ref <- read.csv(file.path(REPO, "setup/reference/poisson_complex_sparse_run1.csv"), check.names = FALSE)
-new <- read.csv(list.files(file.path(REPO, out, "Poisson/complex_sparse/rows"), full.names = TRUE)[1],
+new <- read.csv(list.files(file.path(REPO, out, "Poisson/complex_sparse/rows"), "^run_.*\\.csv$", full.names = TRUE)[1],
                 check.names = FALSE)
 metrics <- c("True Events", "Scaled Log-Likelihood", "Logistic Log-Likelihood", "Predicted Events",
              "Scaled MISE", "Scaled MISE (pixel)", "F_prime")
