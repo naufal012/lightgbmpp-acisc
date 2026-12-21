@@ -67,7 +67,7 @@ NET_FORMS  <- c("linear", "complex", "complex_sparse")
 NET_RUNS   <- 1:250
 NET_SETS   <- c("core", "baselines")
 NET_MODES  <- c("full", "cv")
-NET_CHUNKS <- 8                          # parallel jobs (each runs all NET_FORMS)
+NET_CHUNKS <- 6                          # parallel jobs (each runs all NET_FORMS); 6 fits HoDS RAM (15.8 GB)
 NET_OUT    <- "results/r1cv_lpp"         # -> NET_OUT/LPP/<form>/..., FINAL_SUMMARY_R1_LPP.xlsx
 
 # Validate (road accidents)
