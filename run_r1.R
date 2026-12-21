@@ -14,7 +14,7 @@
 # the environment (git commit, package versions, machine).
 
 # ------------------------------ SETTINGS ------------------------------
-TASK <- "all"
+TASK <- Sys.getenv("R1_TASK", "all")   # R1_TASK: set by setup/chain_network.R
 #   "all"         everything below, phase by phase (recommended)
 #   "check"       5-minute arrival check: one replication vs the reference numbers
 #   "simulation"  only the simulation (mode set by SIM_MODE)
@@ -67,7 +67,7 @@ NET_FORMS  <- c("linear", "complex", "complex_sparse")
 NET_RUNS   <- 1:250
 NET_SETS   <- c("core", "baselines")
 NET_MODES  <- c("full", "cv")
-NET_CHUNKS <- 6                          # parallel jobs (each runs all NET_FORMS)
+NET_CHUNKS <- 8                          # parallel jobs (each runs all NET_FORMS)
 NET_OUT    <- "results/r1cv_lpp"         # -> NET_OUT/LPP/<form>/..., FINAL_SUMMARY_R1_LPP.xlsx
 
 # Validate (road accidents)
