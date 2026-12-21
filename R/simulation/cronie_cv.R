@@ -72,7 +72,8 @@ cronie_with_seed <- function(seed, expr) {
 #' Fold labels of replication i (pattern X), saved to / checked against `path`.
 #' Returns list(labels, K, p, folds = list(list(train, validation) index vectors)).
 cv_split <- function(X, i, config = CV_CONFIG, path = NULL) {
-  signature <- list(n = npoints(X), x = X$x, y = X$y)
+  xy <- if (inherits(X, "lpp")) as.data.frame(coords(X)) else X   # lpp: network simulation
+  signature <- list(n = npoints(X), x = xy$x, y = xy$y)
   cfg <- config[c("method", "K", "seed")]
   if (!is.null(path) && file.exists(path)) {
     saved <- readRDS(path)

@@ -22,6 +22,9 @@ TASK <- "all"
 #   "envelopes"   only the envelopes
 #   "aggregate"   only the Excel summaries
 #   "validate"    road-accident hold-out validation (not part of "all")
+#   "network"     linear-network simulation (NET_* settings; not part of "all"),
+#                 followed by its Excel summary when run with Rscript
+#   "network_aggregate"  only the network Excel summary
 
 # Phases of TASK = "all"
 RUN_TIMING    <- TRUE    # serial timing pass first (fit times for the paper)
@@ -57,6 +60,15 @@ ENV_SPLIT   <- "cv"                      # "cv": fold-1 fit, fold-1 validation p
 ENV_NULL    <- "process"                 # "process": null = data's process (Poisson /
                                          # Thomas / LGCP), truth = rho; "poisson": rpoispp
 ENV_NETWORK <- FALSE                     # road-network envelope (too slow; off)
+
+# Linear-network simulation (TASK = "network"): Poisson process on the Nganjuk
+# road network, full data + Cronie CV, grids, importance, as the planar run.
+NET_FORMS  <- c("linear", "complex", "complex_sparse")
+NET_RUNS   <- 1:250
+NET_SETS   <- c("core", "baselines")
+NET_MODES  <- c("full", "cv")
+NET_CHUNKS <- 6                          # parallel jobs (each runs all NET_FORMS)
+NET_OUT    <- "results/r1cv_lpp"         # -> NET_OUT/LPP/<form>/..., FINAL_SUMMARY_R1_LPP.xlsx
 
 # Validate (road accidents)
 N_TRIALS <- 20L                          # Optuna trials per thinning split
@@ -133,6 +145,20 @@ switch(TASK,
 
   aggregate = launch("aggregate", "R/simulation/aggregate_r1.R",
                      c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES)))),
+
+  network = {
+    for (ch in chunks(NET_RUNS, NET_CHUNKS))
+      launch(sprintf("lpp_%d-%d", min(ch), max(ch)), "R/lpp/run_simulation_lpp_r1.R",
+             c(paste0("--start=", min(ch)), paste0("--end=", max(ch)), paste0("--forms=", csv(NET_FORMS)),
+               paste0("--sets=", csv(NET_SETS)), paste0("--modes=", csv(NET_MODES)), paste0("--out=", NET_OUT)))
+    if (!use_jobs && !interactive()) {
+      wait_for(launched, "network jobs", every = 30)
+      launch("aggregate_lpp", "R/simulation/aggregate_r1.R", c(paste0("--out=", NET_OUT), "--processes=LPP"))
+    }
+  },
+
+  network_aggregate = launch("aggregate_lpp", "R/simulation/aggregate_r1.R",
+                             c(paste0("--out=", NET_OUT), "--processes=LPP")),
 
   validate = for (sc in "thin")   # blocked validation not used in the paper (letter, R1 C3)
     launch(paste0("validate_", sc), "R/application/validate.R",

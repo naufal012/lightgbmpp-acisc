@@ -61,7 +61,7 @@ loss used for fitting and is not comparable across losses. `Time (min)` is the
 final-model fit time from `final_model_time.txt` (0.51, 0.47, 0.26, 0.28 min) — not
 the whole tune-plus-fit pipeline, which took 600-730 s per model.
 
-## LPP simulation (not used in the paper)
+## LPP simulation (7 Mar; not used in the paper; R1 re-run: see "Linear-network simulation" below)
 
 `notebooks/lpp_simulation_results_aggregation.ipynb` produces
 `final_selected_metrics_wide_Linear.xlsx` and `..._Complex.xlsx`, kept under
@@ -259,6 +259,37 @@ Feature importance of every full-data fit goes to
 `<form>/rows/importance_<i>_<sets>.csv`: split count (XGBoost `weight`, LightGBM
 `split`, as in the manuscript's figures) and gain (XGBoost `total_gain`, LightGBM
 `gain`), with the covariate names. It is written whatever `--save-outputs` says.
+
+### Linear-network simulation (Dec 2026)
+
+`TASK <- "network"` in `run_r1.R` (settings `NET_*`) runs
+`R/lpp/run_simulation_lpp_r1.R` in `NET_CHUNKS` jobs and then the Excel summary
+(`aggregate_r1.R --processes=LPP`). Same workflow as the planar run: full-data fits
+plus Cronie CV (Multinomial, K = 2, seed 123, gamma 0.5 and 1), held-out Poisson and
+logistic log-likelihoods, saved log lambda-hat, importance, delta = dummy intensity.
+Output `results/r1cv_lpp/LPP/<form>/` in the planar layout (`rows/`, `cv/`,
+`cv_splits/`, `lambda_hat/`). Shared set-up in `R/lpp/lpp_r1_common.R`.
+
+- Design of the 7 Mar network run: Nganjuk network (11,736 segments, length 59,494),
+  covariates n_Lajur, n_Jalur, distance to traffic lights, coefficients
+  (0.9, 0.4, -0.8), about 2000 points, forms linear / complex / complex_sparse,
+  `set.seed(i)`. Hyperparameters are the planar ones; quadrature lengths are divided
+  by sf (not sf^2, the 7 Mar units slip).
+- The process is an inhomogeneous Poisson process on the network, so the realised
+  and the marginal intensity coincide (no Lambda / rho split).
+- Evaluation grid: every segment cut into equal pieces of at most 5 units
+  (18,516 pieces), grid point = piece midpoint, weight = piece length (weights sum to
+  the network length). `MIAE (grid)`, `MISE (grid)`, `Predicted Events (grid)` on it.
+  The 7 Mar smoothed `MISE (Network)` and `MISE (quadrature)` are kept.
+- Three small components of the network (332 segments, 2.4% of its length) have no
+  traffic light: distance is Inf there, given to the models as missing, as in the
+  7 Mar quadratures. The true intensity there is defined (and low).
+- `R/lpp/recompute_lpp.R --form=<f> --start --end --check` recomputes the grid metrics
+  (exact) and the CV values (lambda-hat at a point = its grid piece; close, not exact,
+  because the distance covariate varies within a piece).
+- Logistic dummies are random (`runiflpp`); each CV fold's quadrature is built under
+  `cv_quad_seed(i, k)`, so the recompute script can regenerate them.
+- No network envelopes (linearKinhom per replication is too slow).
 
 ### Thinning hold-out in the simulation (old, 12-13 Dec run)
 

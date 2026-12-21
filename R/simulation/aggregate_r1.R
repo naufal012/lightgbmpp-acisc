@@ -3,6 +3,7 @@
 # =============================================================
 #
 #   Rscript R/simulation/aggregate_r1.R [--out=results/r1] [--processes=Poisson,Thomas,LGCP]
+#   Rscript R/simulation/aggregate_r1.R --out=results/r1cv_lpp --processes=LPP   (network)
 #
 # Writes <out>/<process>/FINAL_SUMMARY_R1_<process>.xlsx with sheets
 #   Summary     one row per (intensity form, mode, model_id): N, mean, SD, median, IQR
@@ -45,6 +46,11 @@ METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likeliho
              MIAE_Lambda_raw = "MIAE (Lambda)", MIAE_rho_raw = "MIAE (rho)",
              MISEpx_Lambda_raw = "MISE pixel (Lambda)", MISEpx_rho_raw = "MISE pixel (rho)",
              PredEvents_grid = "Predicted Events (grid)",
+             # linear network (--processes=LPP, R/lpp/run_simulation_lpp_r1.R): network
+             # grid (Lambda = rho, Poisson process), 7 Mar smoothed MISE, quadrature MISE
+             MIAE_net = "MIAE (grid)", MISE_net = "MISE (grid)",
+             MISE_net_smoothed = "MISE (Network)", MISE_net_quad = "MISE (quadrature)",
+             LogLik_fitted = "Log-Likelihood (fitted loss)",
              # Cronie CV (mode = "cv")
              CV_L1_g0.5 = "CV L1 (gamma=0.5)", CV_L2_g0.5 = "CV L2 (gamma=0.5)", CV_L3_g0.5 = "CV L3 (gamma=0.5)",
              CV_L1_g1 = "CV L1 (gamma=1)", CV_L2_g1 = "CV L2 (gamma=1)", CV_L3_g1 = "CV L3 (gamma=1)",
