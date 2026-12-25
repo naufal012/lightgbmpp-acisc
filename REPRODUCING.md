@@ -110,7 +110,7 @@ except where noted, so Tables 1-3 and 6 stay reproducible from them.
 
 | Script | Answers | What it does |
 |---|---|---|
-| `R/simulation/run_simulation_r1.R` | R1.1, R1.5b | Chunked, resumable simulation driver. Sets: `core` (Tables 1-3 configs), `baselines` (XGBoost `hist` depthwise / lossguide, weighted XGBoostPP), `rf` (spforest), `ablation` (EFB off, GBDT instead of GOSS, `max_bin` 63 / 1023). |
+| `R/simulation/run_simulation_r1.R` | R1.1, R1.5b | Chunked, resumable simulation driver. Sets: `core` (Tables 1-3 configs), `baselines` (XGBoost `hist` depthwise / lossguide, weighted XGBoostPP), `hist_logistic` (the two `hist` baselines with the logistic loss), `rf` (spforest), `ablation` (EFB off, GBDT instead of GOSS, `max_bin` 63 / 1023). |
 | `R/simulation/r1_config.R` | — | Shared set-up: model grid (`MODEL_SETS`, each entry with its own params), data, seeding. |
 | `R/simulation/aggregate_r1.R` | R1.4 | N, mean, SD, median, IQR per cell; counts far-out MISE replications instead of dropping them. |
 | `R/application/accident_data.R` | — | Accident data and covariates as a reusable loader (same preprocessing as the application scripts). |
@@ -236,6 +236,18 @@ et al. (2024), re-implemented from `github.com/akmalabbad/NNPP`, `MLGCP/cronie_c
   logistic loss (`logistic_delta()`); comparable only within one quadrature scheme. Each fold's
   quadrature is built under seed `cronie_seed(123, i, 1, 3, k)`, so
   `recompute_metrics.R` rebuilds the same dummies.
+- MISE / MIAE of the fold fits (`CV Scaled MISE (Lambda)` etc.): rho-hat / (1-p)
+  (K = 2: 2 rho-hat, since a training half has intensity lambda/2) against Lambda and
+  rho on the pixel grid, mean over the folds. Lambda is the main reference. Runs made
+  before 25 Dec 2026 lack it: `TASK <- "cv_mise"` in `run_r1.R`
+  (`R/simulation/cv_mise.R`) computes it from the saved grids, without refitting,
+  into `<form>/rows/cvmise_<start>-<end>.csv`, which the aggregator merges
+  (network: `TASK <- "network_cv_mise"`, rows `CV MISE (grid)`, `CV MIAE (grid)`).
+  Compare it with `Scaled MISE pixel (Lambda)` of the full-data fit (same truth, grid
+  and scale; sheet `MISE_full_vs_CV`), not with the smoothed `Scaled MISE`. The CV value
+  is the error of a fit to half the points. Check with a correctly specified log-linear
+  Poisson model, 40 replications: total intensity / truth 0.996 for both, MISE ratio
+  CV / full 2.02 (half the data, twice the variance).
 
 Rows go to `run_<i>_<sets>_cv.csv`, folds to `<form>/cv/by_fold_<i>_<sets>.csv`; the
 aggregator writes `cv_by_fold.csv`, `cv_by_replication.csv`, `cv_summary.csv` and a

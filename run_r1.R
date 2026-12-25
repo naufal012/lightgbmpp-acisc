@@ -21,23 +21,30 @@ TASK <- Sys.getenv("R1_TASK", "all")   # R1_TASK: set by setup/chain_network.R
 #   "timing"      only the serial timing pass (run with nothing else on the machine)
 #   "envelopes"   only the envelopes
 #   "aggregate"   only the Excel summaries
+#   "cv_mise"     MISE/MIAE of the CV fold fits from the saved grids of OUT (no refit,
+#                 no Python), then the Excel summaries when run with Rscript
 #   "validate"    road-accident hold-out validation (not part of "all")
 #   "network"     linear-network simulation (NET_* settings; not part of "all"),
 #                 followed by its Excel summary when run with Rscript
 #   "network_aggregate"  only the network Excel summary
+#   "network_cv_mise"    as "cv_mise", for the network fits in NET_OUT
 
 # Phases of TASK = "all"
 RUN_TIMING    <- TRUE    # serial timing pass first (fit times for the paper)
 RUN_FULL      <- TRUE    # simulation fitted to all points (Tables 1-3 design)
 RUN_CV        <- TRUE    # Cronie et al. thinning CV, Multinomial K = 2 (replaces thinning)
 RUN_THINNED   <- FALSE   # old single p = 0.5 thinning hold-out (12-13 Dec run; kept for provenance)
-RUN_ENVELOPES <- TRUE    # ERL envelopes on CV fold 1 (needs RUN_CV, or its saved grids)
+RUN_ENVELOPES <- FALSE   # no envelopes (decision with the professor, Dec 2026)
 
 # Simulation
 PROCESSES <- c("Poisson", "Thomas", "LGCP")
 FORMS     <- c("linear", "complex", "complex_sparse")
 RUNS      <- 1:250                       # replications; seed of replication i is i
-SETS      <- c("core", "baselines")      # + "ablation"; "rf" needs spforest (untested)
+SETS      <- "hist_logistic"             # follow-up run: XGBoost hist, logistic loss. core +
+                                         # baselines are done (results/r1cv); rows are named
+                                         # after SETS, so listing them here again REFITS them.
+                                         # From scratch: c("core", "baselines", "hist_logistic").
+                                         # Others: "ablation"; "rf" needs spforest (untested)
 CHUNKS_PER_PROCESS <- 2                  # parallel jobs = 3 processes x this (2 -> 6 jobs, HoDS:
                                          # 8 cores, 16 GB). Keep <= physical cores - 1, ~1.5 GB RAM per job.
 TIMING_RUNS <- 1:30                      # replications in the serial timing pass
@@ -65,7 +72,7 @@ ENV_NETWORK <- FALSE                     # road-network envelope (too slow; off)
 # road network, full data + Cronie CV, grids, importance, as the planar run.
 NET_FORMS  <- c("linear", "complex", "complex_sparse")
 NET_RUNS   <- 1:250
-NET_SETS   <- c("core", "baselines")
+NET_SETS   <- "hist_logistic"            # follow-up run, as SETS above (core + baselines are done)
 NET_MODES  <- c("full", "cv")
 NET_CHUNKS <- 6                          # parallel jobs (each runs all NET_FORMS); 6 fits HoDS RAM (15.8 GB)
 NET_OUT    <- "results/r1cv_lpp"         # -> NET_OUT/LPP/<form>/..., FINAL_SUMMARY_R1_LPP.xlsx
@@ -146,6 +153,18 @@ switch(TASK,
   aggregate = launch("aggregate", "R/simulation/aggregate_r1.R",
                      c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES)))),
 
+  cv_mise = {
+    for (p in PROCESSES) for (f in FORMS)
+      launch(sprintf("cvmise_%s_%s", p, f), "R/simulation/cv_mise.R",
+             c(paste0("--process=", p), paste0("--form=", f), paste0("--start=", min(RUNS)),
+               paste0("--end=", max(RUNS)), paste0("--out=", OUT)))
+    if (!use_jobs && !interactive()) {
+      wait_for(launched, "cv_mise jobs", every = 10)
+      launch("aggregate", "R/simulation/aggregate_r1.R",
+             c(paste0("--out=", OUT), paste0("--processes=", csv(PROCESSES))))
+    }
+  },
+
   network = {
     for (ch in chunks(NET_RUNS, NET_CHUNKS))
       launch(sprintf("lpp_%d-%d", min(ch), max(ch)), "R/lpp/run_simulation_lpp_r1.R",
@@ -153,6 +172,17 @@ switch(TASK,
                paste0("--sets=", csv(NET_SETS)), paste0("--modes=", csv(NET_MODES)), paste0("--out=", NET_OUT)))
     if (!use_jobs && !interactive()) {
       wait_for(launched, "network jobs", every = 30)
+      launch("aggregate_lpp", "R/simulation/aggregate_r1.R", c(paste0("--out=", NET_OUT), "--processes=LPP"))
+    }
+  },
+
+  network_cv_mise = {
+    for (f in NET_FORMS) for (ch in chunks(NET_RUNS, 2))
+      launch(sprintf("cvmise_LPP_%s_%d-%d", f, min(ch), max(ch)), "R/simulation/cv_mise.R",
+             c("--process=LPP", paste0("--form=", f), paste0("--start=", min(ch)),
+               paste0("--end=", max(ch)), paste0("--out=", NET_OUT)))
+    if (!use_jobs && !interactive()) {
+      wait_for(launched, "network cv_mise jobs", every = 10)
       launch("aggregate_lpp", "R/simulation/aggregate_r1.R", c(paste0("--out=", NET_OUT), "--processes=LPP"))
     }
   },

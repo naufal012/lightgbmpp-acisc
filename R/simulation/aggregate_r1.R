@@ -13,6 +13,11 @@
 #   Importance  split counts and gain per covariate x model x form (full-data fit):
 #               mean, SD, mean share of the model's total, mean rank (1 = most used)
 #   CV_summary  Cronie CV losses per form x model x gamma x loss (mean, SD, median, IQR)
+#   MISE_full_vs_CV  the two MISEs that measure the same thing, paired by replication:
+#               full-data fit and CV fold fits / (1-p), both vs Lambda on the pixel grid,
+#               same scale. NOT `MISE` of the Summary sheet (the paper's smoothed one).
+#               The CV one is the error of a fit to half the points, so it is
+#               not expected to be equal, usually larger.
 # and, when CV rows exist, <out>/<process>/cv_by_fold.csv, cv_by_replication.csv and
 # cv_summary.csv (as NNPP's cronie_write_results), plus importance_all.csv.
 #
@@ -58,7 +63,11 @@ METRICS <- c(LogLik = "Scaled Log-Likelihood", Logistic = "Logistic Log-Likeliho
              CV_HoldoutLL_per_event = "CV Holdout Log-Likelihood per Event",
              CV_HoldoutLogiLL = "CV Holdout Logistic Log-Likelihood",
              CV_HoldoutLogiLL_per_event = "CV Holdout Logistic Log-Likelihood per Event",
-             CV_Obs = "CV Observed Events", CV_Exp = "CV Expected Events", CV_FitTime = "CV Fit Time (mins)")
+             CV_Obs = "CV Observed Events", CV_Exp = "CV Expected Events", CV_FitTime = "CV Fit Time (mins)",
+             # fold fits / (1-p) vs the truth on the pixel grid, mean over the folds
+             CV_MISE_Lambda = "CV Scaled MISE (Lambda)", CV_MISE_rho = "CV Scaled MISE (rho)",
+             CV_MIAE_Lambda = "CV Scaled MIAE (Lambda)", CV_MIAE_rho = "CV Scaled MIAE (rho)",
+             CV_MISE_net = "CV MISE (grid)", CV_MIAE_net = "CV MIAE (grid)")
 
 far_out <- function(v) {
   v <- v[is.finite(v)]
@@ -72,6 +81,8 @@ for (proc in PROCESSES) {
   if (!dir.exists(proc_dir)) { cat("[skip] no results for", proc, "\n"); next }
   files <- list.files(proc_dir, pattern = "^run_.*\\.csv$", recursive = TRUE, full.names = TRUE)
   files <- files[basename(dirname(files)) == "rows" & !startsWith(basename(files), "importance_")]
+  # CV MISE computed afterwards from the saved grids (R/simulation/cv_mise.R)
+  files <- c(files, list.files(proc_dir, pattern = "^cvmise_.*\\.csv$", recursive = TRUE, full.names = TRUE))
   if (!length(files)) next
 
   long <- bind_rows(lapply(files, function(f) {
@@ -102,7 +113,9 @@ for (proc in PROCESSES) {
       cbind(data.frame(N = nrow(d)), do.call(cbind, stats),
             data.frame(N_far_out_MISE = far_out_col(d, "Scaled MISE"),
                        N_far_out_MISE_pixel = far_out_col(d, "Scaled MISE (pixel)"),
-                       N_far_out_MISE_thin = far_out_col(d, "Scaled MISE (thinned)")))
+                       N_far_out_MISE_thin = far_out_col(d, "Scaled MISE (thinned)"),
+                       N_far_out_MISEpx_Lambda = far_out_col(d, "Scaled MISE pixel (Lambda)"),
+                       N_far_out_CV_MISE_Lambda = far_out_col(d, "CV Scaled MISE (Lambda)")))
     }) %>% ungroup() %>%
     left_join(errors %>% count(form, mode, model_id, name = "N_errors"), by = c("form", "mode", "model_id")) %>%
     mutate(N_errors = coalesce(N_errors, 0L),
@@ -166,12 +179,28 @@ for (proc in PROCESSES) {
     write.csv(cv_summary, file.path(proc_dir, "cv_summary.csv"), row.names = FALSE)
   }
 
+  # ---- full-data MISE next to the CV MISE (same truth, grid and scale) ----
+  mise_pair <- NULL
+  pair <- if (proc == "LPP") c("MISE (grid)", "CV MISE (grid)") else c("Scaled MISE pixel (Lambda)", "CV Scaled MISE (Lambda)")
+  if (all(pair %in% names(wide))) {
+    side <- function(md, col, nm) wide %>% filter(mode == md) %>% select(form, run, model_id, all_of(setNames(col, nm)))
+    both <- inner_join(side("full", pair[1], "full"), side("cv", pair[2], "cv"),
+                       by = c("form", "run", "model_id")) %>% filter(is.finite(full), is.finite(cv))
+    if (nrow(both)) mise_pair <- both %>% group_by(form, model_id) %>%
+      summarise(N = n(), full_mean = mean(full), full_sd = sd(full), full_median = median(full),
+                cv_mean = mean(cv), cv_sd = sd(cv), cv_median = median(cv),
+                ratio_cv_full_median = median(cv / full), .groups = "drop") %>%
+      group_by(form) %>% mutate(rank_full = rank(full_median), rank_cv = rank(cv_median)) %>% ungroup() %>%
+      mutate(form = factor(form, c("linear", "complex", "complex_sparse"))) %>% arrange(form, rank_full)
+  }
+
   wb <- createWorkbook()
   addWorksheet(wb, "Summary"); writeData(wb, "Summary", summary)
   addWorksheet(wb, "Runs");    writeData(wb, "Runs", wide)
   addWorksheet(wb, "Errors");  writeData(wb, "Errors", errors)
   if (!is.null(imp_summary)) { addWorksheet(wb, "Importance"); writeData(wb, "Importance", imp_summary) }
   if (!is.null(cv_summary))  { addWorksheet(wb, "CV_summary"); writeData(wb, "CV_summary", cv_summary) }
+  if (!is.null(mise_pair))   { addWorksheet(wb, "MISE_full_vs_CV"); writeData(wb, "MISE_full_vs_CV", mise_pair) }
   path <- file.path(proc_dir, paste0("FINAL_SUMMARY_R1_", proc, ".xlsx"))
   saveWorkbook(wb, path, overwrite = TRUE)
   cat(sprintf("%s: %d replication rows, %d errors -> %s\n", proc, nrow(wide), nrow(errors), path))

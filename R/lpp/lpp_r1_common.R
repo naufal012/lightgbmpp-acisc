@@ -80,6 +80,13 @@ MODEL_SETS <- list(
     list(id = "xgb_hist_lossguide_poisson", type = "xgb", loss = "poisson", disc = "pois",
          params = with_p(P_XGB, tree_method = "hist", grow_policy = "lossguide",
                          max_leaves = 63L, max_depth = 0L, max_bin = 255L))),
+  # logistic-loss counterparts, as in R/simulation/r1_config.R (25 Dec 2026)
+  hist_logistic = list(
+    list(id = "xgb_hist_depthwise_logistic", type = "xgb", loss = "logistic", disc = "logi",
+         params = with_p(P_XGB, tree_method = "hist", grow_policy = "depthwise", max_bin = 255L)),
+    list(id = "xgb_hist_lossguide_logistic", type = "xgb", loss = "logistic", disc = "logi",
+         params = with_p(P_XGB, tree_method = "hist", grow_policy = "lossguide",
+                         max_leaves = 63L, max_depth = 0L, max_bin = 255L))),
   ablation = list(
     list(id = "lgb_poisson_no_efb",  type = "lgb", loss = "poisson", disc = "pois",
          params = with_p(P_LGB, is_enable_bundle = FALSE)),
@@ -215,6 +222,17 @@ truth_at <- function(truth, nc) {
   if (anyNA(v)) stop("True intensity is NA at some locations")
   v
 }
+
+#' MISE and MIAE of a CV fold fit on the network grid: rho_grid / (1-p) vs the truth
+#' (as cv_grid_errors() in the plane; p = validation probability).
+net_cv_errors <- function(rho_grid, truth_g, vol, p) {
+  e <- grid_errors(rho_grid / (1 - p), truth_g, vol)
+  data.frame(mise = e[["MISE"]], miae = e[["MIAE"]])
+}
+
+#' Per-replication rows: mean over the folds (e: one row per fold; NA if one failed).
+net_cv_mise_rows <- function(e)
+  data.frame(Parameter = c("CV MISE (grid)", "CV MIAE (grid)"), Value = signif(c(mean(e$mise), mean(e$miae)), 8))
 
 #' Rows of the full-data fit on the network grid. The process is Poisson, so the
 #' realised and the marginal intensity coincide (Lambda = rho).

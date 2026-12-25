@@ -43,6 +43,12 @@
 # quadrature is therefore built under seed cronie_seed(seed, i, 1, 3, k), so the
 # dummies can be regenerated (recompute_metrics.R) without refitting.
 #
+# MISE / MIAE of fold k (Dec 2026): the training pattern keeps a point with
+# probability 1-p, so rho-hat estimates (1-p) lambda and the estimate of the full
+# intensity is rho-hat / (1-p) (K = 2: 2 rho-hat). It is compared on the pixel grid
+# with the realised intensity Lambda (main reference, user 25 Dec 2026) and with the
+# marginal rho; the replication's value is the mean over the K folds.
+#
 # Splits are saved per replication (<out>/<process>/<form>/cv_splits/split_<i>.rds)
 # with a signature of the pattern and the configuration; an existing file is
 # reused only if both match, so every model and the envelopes see the same folds.
@@ -149,23 +155,43 @@ heldout_logistic_loglik <- function(lam_val, lam_dummy, d_dum, nn) {
   sum(log(lam_val / (lam_val + d_val))) + sum(log(d_dum / (lam_dummy + d_dum)))
 }
 
+#' MISE and MIAE of a fold fit on the grid, vs Lambda and vs rho (raw scale).
+#' rho_grid: intensity fitted to the training points; p: validation probability.
+cv_grid_errors <- function(rho_grid, tr, vol, p) {
+  lam <- rho_grid / (1 - p)
+  eL <- grid_errors(lam, tr$Lambda, vol); eR <- grid_errors(lam, tr$rho, vol)
+  c(mise_Lambda = eL[["MISE"]], mise_rho = eR[["MISE"]], miae_Lambda = eL[["MIAE"]], miae_rho = eR[["MIAE"]])
+}
+
+#' Per-replication rows of the fold MISE/MIAE: mean over the folds, scaled like the
+#' full-data metrics. e: one row per fold with the columns of cv_grid_errors();
+#' NA if a fold failed.
+cv_mise_rows <- function(e, sf) {
+  data.frame(Parameter = c("CV Scaled MISE (Lambda)", "CV Scaled MISE (rho)",
+                           "CV Scaled MIAE (Lambda)", "CV Scaled MIAE (rho)"),
+             Value = signif(c(mean(e$mise_Lambda) / sf^4, mean(e$mise_rho) / sf^4,
+                              mean(e$miae_Lambda) / sf^2, mean(e$miae_rho) / sf^2), 8))
+}
+
 #' One model, all K folds of one replication.
 #' Returns list(by_fold = data.frame, log_grid = list(fold1 = ..., fold2 = ...)).
 #' by_fold has one row per fold x gamma: prediction error, held-out Poisson
 #' log-likelihood of the validation points on the grid (intensity x = p/(1-p) rho-hat),
-#' observed and expected validation counts, fit time.
-run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG) {
+#' observed and expected validation counts, MISE/MIAE on the grid, fit time.
+run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG, tr = truth_on_grid(sim, grid)) {
   rows <- list(); log_grid <- list()
   for (k in seq_len(cvs$K)) {
     split <- cv_fold_split(sim, cvs, k)
     status <- "OK"; detail <- ""; err <- rep(NA_real_, length(config$gamma))
     ll <- NA_real_; expd <- NA_real_; fit_time <- NA_real_; ll_logi <- NA_real_; n_dum <- NA_integer_
+    ge <- c(mise_Lambda = NA_real_, mise_rho = NA_real_, miae_Lambda = NA_real_, miae_rho = NA_real_)
     tryCatch({
       fit <- fit_cv_fold(m, sim, cvs, k, cov_images, i, config)
       fit_time <- fit$fit_time
       lg <- fit$logpred(grid)
       log_grid[[paste0("fold", k)]] <- lg
       rho_grid <- exp(lg)
+      ge <- cv_grid_errors(rho_grid, tr, grid$vol, cvs$p)
       rho_val <- exp(fit$logpred(points_df(split$test, cov_images)))
       err <- vapply(config$gamma, function(g) cronie_prediction_error(rho_val, rho_grid, grid$vol, cvs$p, g), 0)
       mult <- cvs$p / (1 - cvs$p)
@@ -181,6 +207,8 @@ run_cv_analysis <- function(m, sim, cvs, grid, cov_images, i, config = CV_CONFIG
                             n_val = npoints(split$test), error = err,
                             heldout_loglik = ll, heldout_expected = expd,
                             heldout_logistic_loglik = ll_logi, quad = m$disc, n_dummy = n_dum,
+                            mise_Lambda = ge[["mise_Lambda"]], mise_rho = ge[["mise_rho"]],
+                            miae_Lambda = ge[["miae_Lambda"]], miae_rho = ge[["miae_rho"]],
                             fit_time_mins = fit_time, status = status, detail = detail)
   }
   list(by_fold = do.call(rbind, rows), log_grid = log_grid)
@@ -198,7 +226,7 @@ cv_summary_rows <- function(by_fold) {
     par <- c(par, sprintf("CV %s (gamma=%g)", names(L), g)); val <- c(val, L)
   }
   f1 <- by_fold[by_fold$gamma == by_fold$gamma[1], ]
-  data.frame(Parameter = c(par, "CV Holdout Log-Likelihood", "CV Holdout Log-Likelihood per Event",
+  out <- data.frame(Parameter = c(par, "CV Holdout Log-Likelihood", "CV Holdout Log-Likelihood per Event",
                            "CV Holdout Logistic Log-Likelihood", "CV Holdout Logistic Log-Likelihood per Event",
                            "CV Observed Events", "CV Expected Events", "CV Fit Time (mins)",
                            "CV K", "CV failed folds"),
@@ -206,4 +234,7 @@ cv_summary_rows <- function(by_fold) {
                        sum(f1$heldout_logistic_loglik), sum(f1$heldout_logistic_loglik) / sum(f1$n_val),
                        sum(f1$n_val), sum(f1$heldout_expected), round(sum(f1$fit_time_mins), 4),
                        f1$K[1], sum(f1$status != "OK")))
+  # The network driver has no Lambda/rho fold errors; it calls this function too.
+  if ("mise_Lambda" %in% names(f1)) out <- rbind(out, cv_mise_rows(f1, scale_factor))
+  out
 }

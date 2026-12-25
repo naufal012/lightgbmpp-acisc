@@ -59,6 +59,8 @@ if (length(modes)) {
   expected <- length(s$processes) * length(s$forms) * length(s$runs) * length(modes)
   rows_done <- function() {
     f <- list.files(file.path(repo, s$out), pattern = "^run_.*\\.csv$", recursive = TRUE)
+    # only this launch's model sets: OUT may already hold rows of other sets
+    f <- f[grepl(paste0("_", paste(s$sets, collapse = "+")), f, fixed = TRUE)]
     f <- f[grepl("/rows/", f) & grepl(paste0("^(", paste(s$processes, collapse = "|"), ")/"), f)]
     md <- ifelse(grepl("_thin\\.csv$", f), "thin", ifelse(grepl("_cv\\.csv$", f), "cv", "full"))
     n <- sum(md %in% modes)

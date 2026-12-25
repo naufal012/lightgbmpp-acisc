@@ -67,6 +67,16 @@ MODEL_SETS <- list(
     list(id = "xgb_weighted_poisson",  type = "xgb", loss = "weighted_poisson",  disc = "pois",     params = P_XGB),
     list(id = "xgb_weighted_logistic", type = "xgb", loss = "weighted_logistic", disc = "logi_nd2", params = P_XGB)
   ),
+  # Logistic-loss counterparts of the two hist baselines, so that XGBoost exact, XGBoost
+  # hist and LightGBM are compared under both losses (25 Dec 2026). A set of its own:
+  # rows are named after the sets, so the finished core+baselines rows are not refitted.
+  hist_logistic = list(
+    list(id = "xgb_hist_depthwise_logistic", type = "xgb", loss = "logistic", disc = "logi_nd2",
+         params = with_p(P_XGB, tree_method = "hist", grow_policy = "depthwise", max_bin = 255L)),
+    list(id = "xgb_hist_lossguide_logistic", type = "xgb", loss = "logistic", disc = "logi_nd2",
+         params = with_p(P_XGB, tree_method = "hist", grow_policy = "lossguide",
+                         max_leaves = 63L, max_depth = 0L, max_bin = 255L))
+  ),
   # R1.1. Package defaults except Ntree; OOB tuning is available via params$oob_grid
   # (see train_spforest in wrapper_spp.R) but multiplies the cost by the grid size.
   rf = list(

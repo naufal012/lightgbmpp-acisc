@@ -84,18 +84,20 @@ fit_lpp_cv_fold <- function(m, train, i, k) {
 }
 
 #' One model, all K folds of one replication (network version of run_cv_analysis()).
-run_cv_lpp <- function(m, X, cvs, grid, i, config = CV_CONFIG) {
+run_cv_lpp <- function(m, X, cvs, grid, i, truth_g, config = CV_CONFIG) {
   rows <- list(); log_grid <- list()
   for (k in seq_len(cvs$K)) {
     f <- cvs$folds[[k]]; train <- X[f$train]; test <- X[f$validation]
     status <- "OK"; detail <- ""; err <- rep(NA_real_, length(config$gamma))
     ll <- NA_real_; expd <- NA_real_; fit_time <- NA_real_; ll_logi <- NA_real_; n_dum <- NA_integer_
+    ge <- data.frame(mise = NA_real_, miae = NA_real_)
     tryCatch({
       fit <- fit_lpp_cv_fold(m, train, i, k)
       fit_time <- fit$fit_time
       lg <- fit$logpred(grid)
       log_grid[[paste0("fold", k)]] <- lg
       rho_grid <- exp(lg)
+      ge <- net_cv_errors(rho_grid, truth_g, grid$vol, cvs$p)
       lv <- fit$logpred(lpp_points_df(test))
       log_grid[[paste0("fold", k, "_val")]] <- lv   # validation points, for exact recompute
       rho_val <- exp(lv)
@@ -112,6 +114,7 @@ run_cv_lpp <- function(m, X, cvs, grid, i, config = CV_CONFIG) {
                             gamma = config$gamma, n_train = length(f$train), n_val = length(f$validation),
                             error = err, heldout_loglik = ll, heldout_expected = expd,
                             heldout_logistic_loglik = ll_logi, quad = m$disc, n_dummy = n_dum,
+                            mise = ge$mise, miae = ge$miae,
                             fit_time_mins = fit_time, status = status, detail = detail)
   }
   list(by_fold = do.call(rbind, rows), log_grid = log_grid)
@@ -209,10 +212,11 @@ for (form in opt$forms) {
       rows <- list(); by_fold <- list(); log_grid <- list()
       for (m in pick_models(opt$sets)) {
         t0 <- Sys.time()
-        cv <- run_cv_lpp(m, X, cvs, grid, i)
+        cv <- run_cv_lpp(m, X, cvs, grid, i, truth_g)
         by_fold[[m$id]] <- cv$by_fold
         if (length(cv$log_grid)) log_grid[[m$id]] <- cv$log_grid
         res <- rbind(cv_summary_rows(cv$by_fold),
+                     net_cv_mise_rows(cv$by_fold[cv$by_fold$gamma == CV_CONFIG$gamma[1], ]),
                      data.frame(Parameter = "Computation Time (mins)", Value = as.numeric(Sys.time() - t0, units = "mins")))
         if (any(cv$by_fold$status != "OK"))
           message(sprintf("[cv failure] %s run %d %s: %s", form, i, m$id,

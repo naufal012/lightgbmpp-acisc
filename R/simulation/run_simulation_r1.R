@@ -128,7 +128,7 @@ for (form in opt$forms) {
                                file.path(form_dir, sprintf("run_%d", i), m$id),
                                pixel_mise = opt$pixel_mise)
         } else if (mode == "cv") {
-          cv <- run_cv_analysis(m, sim, cvs, grid, cov_images, i, CV_CONFIG)
+          cv <- run_cv_analysis(m, sim, cvs, grid, cov_images, i, CV_CONFIG, tr)
           folds[[m$id]] <- cv$by_fold
           if (length(cv$log_grid)) grids[[m$id]] <- cv$log_grid
           bad <- cv$by_fold$status != "OK"
